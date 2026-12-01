@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.29
+- The Forever Warlock Sim's newest numbers. New rings give Shadow Demo, Fire Demo, Incinerate Pandemic and Incinerate DS 2 to 6 DPS. Wrack DS goes back to its earlier talents and loses 2 to 4 DPS. The build order stays the same (Undead: Wrack DS 951.4, Fire Demo 928.6, Shadow Demo 919.9, Incinerate Pandemic 891.4, Incinerate DS 883.6). Higher or Lower and Guess the DPS use the new numbers.
+
 ## v0.2.28
 - The Forever Warlock Sim's newest numbers. Smarter cooldown timing gives every build 7 to 16 DPS, and Wrack DS uses new talents. The build order stays the same (Undead: Wrack DS 955.4, Fire Demo 924.3, Shadow Demo 916.2, Incinerate Pandemic 888.1, Incinerate DS 878.8). Incinerate DS now casts Death Coil, so it has a card for it. Higher or Lower and Guess the DPS use the new numbers.
 
