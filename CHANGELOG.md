@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.30
+- The Forever Warlock Sim's newest numbers, with the game patch of 1 December 2026. Stamina now gives 15 health per point, so the standard character has 6,266 health instead of 4,655: DoT Juggler and Spell Lock give you more health. Every build now opens with Curse of the Elements. Incinerate Pandemic gains 7 to 12 DPS and the Demo builds 2 to 6, while Incinerate DS and Wrack DS stay about the same. The build order stays the same (Undead: Wrack DS 953.6, Fire Demo 934.9, Shadow Demo 925.2, Incinerate Pandemic 903.2, Incinerate DS 883.9). Higher or Lower and Guess the DPS use the new numbers.
+
 ## v0.2.29
 - The Forever Warlock Sim's newest numbers. New rings give Shadow Demo, Fire Demo, Incinerate Pandemic and Incinerate DS 2 to 6 DPS. Wrack DS goes back to its earlier talents and loses 2 to 4 DPS. The build order stays the same (Undead: Wrack DS 951.4, Fire Demo 928.6, Shadow Demo 919.9, Incinerate Pandemic 891.4, Incinerate DS 883.6). Higher or Lower and Guess the DPS use the new numbers.
 
