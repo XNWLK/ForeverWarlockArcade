@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.31
+- The Forever Warlock Sim's newest numbers. Sandworm Skin Gloves are now in the game and replace Hands of Power in four builds' pre-raid gear: Shadow Demo, Fire Demo, Incinerate Pandemic and Incinerate DS gain up to 2 DPS, and Wrack DS stays the same. The build order stays the same (Undead: Wrack DS 953.6, Fire Demo 936.7, Shadow Demo 926.4, Incinerate Pandemic 904.1, Incinerate DS 883.9). Higher or Lower and Guess the DPS use the new numbers.
+
 ## v0.2.30
 - The Forever Warlock Sim's newest numbers, with the game patch of 1 December 2026. Stamina now gives 15 health per point, so the standard character has 6,266 health instead of 4,655: DoT Juggler and Spell Lock give you more health. Every build now opens with Curse of the Elements. Incinerate Pandemic gains 7 to 12 DPS and the Demo builds 2 to 6, while Incinerate DS and Wrack DS stay about the same. The build order stays the same (Undead: Wrack DS 953.6, Fire Demo 934.9, Shadow Demo 925.2, Incinerate Pandemic 903.2, Incinerate DS 883.9). Higher or Lower and Guess the DPS use the new numbers.
 
