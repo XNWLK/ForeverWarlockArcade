@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.32
+- The Forever Warlock Sim's newest numbers, with the game patch of 8 December 2026. Touch of the Grave is weaker, so Undead loses 2 to 3 DPS in every build; the other races stay the same. The build order stays the same (Undead: Wrack DS 951.3, Fire Demo 933.8, Shadow Demo 923.7, Incinerate Pandemic 901.5, Incinerate DS 881.0). Higher or Lower and Guess the DPS use the new numbers.
+- Connections and Iconle: Health Funnel and Curse of Exhaustion are now in the games as spells too. In Iconle, Health Funnel counts as a right answer for the Improved Health Funnel picture (it is the same icon).
+
 ## v0.2.31
 - The Forever Warlock Sim's newest numbers. Sandworm Skin Gloves are now in the game and replace Hands of Power in four builds' pre-raid gear: Shadow Demo, Fire Demo, Incinerate Pandemic and Incinerate DS gain up to 2 DPS, and Wrack DS stays the same. The build order stays the same (Undead: Wrack DS 953.6, Fire Demo 936.7, Shadow Demo 926.4, Incinerate Pandemic 904.1, Incinerate DS 883.9). Higher or Lower and Guess the DPS use the new numbers.
 
