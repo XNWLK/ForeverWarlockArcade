@@ -18,6 +18,7 @@ I.SAME = {
   { 'spell:soulFire', 'talent:decimation' }, { 'spell:corruption', 'talent:improvedCorruption' },
   { 'spell:baneOfAgony', 'talent:improvedBaneOfAgony' }, { 'spell:drainLife', 'talent:soulSiphon' },
   { 'spell:drainSoul', 'talent:improvedDrains' }, { 'spell:lifeTap', 'talent:improvedLifeTap' },
+  { 'spell:healthFunnel', 'talent:improvedHealthFunnel' },
   { 'pet:imp', 'talent:improvedImp' }, { 'pet:voidwalker', 'talent:improvedVoidwalker' }, { 'pet:felhunter', 'talent:improvedFelhunter' },
 }
 
