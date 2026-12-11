@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.33
+- The Forever Warlock Sim's newest numbers. The sim now uses Phase 1 best-in-slot gear instead of pre-raid gear, so every build gains about 85 to 130 DPS. Shadow Demo moves from third to first (Undead: Shadow Demo 1053.1, Wrack DS 1038.1, Fire Demo 1031.9, Incinerate Pandemic 1007.6, Incinerate DS 993.5). Higher or Lower and Guess the DPS use the new numbers and now say "Phase 1 best-in-slot gear".
+
 ## v0.2.32
 - The Forever Warlock Sim's newest numbers, with the game patch of 8 December 2026. Touch of the Grave is weaker, so Undead loses 2 to 3 DPS in every build; the other races stay the same. The build order stays the same (Undead: Wrack DS 951.3, Fire Demo 933.8, Shadow Demo 923.7, Incinerate Pandemic 901.5, Incinerate DS 881.0). Higher or Lower and Guess the DPS use the new numbers.
 - Connections and Iconle: Health Funnel and Curse of Exhaustion are now in the games as spells too. In Iconle, Health Funnel counts as a right answer for the Improved Health Funnel picture (it is the same icon).
