@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.34
+- The Forever Warlock Sim's newest numbers. Trinkets that summon a pet are no longer counted, and Shadow Demo now wears Therazane's Touch, so Shadow Demo loses 4 to 7 DPS. It is still first, and the other builds stay the same (Undead: Shadow Demo 1047.6, Wrack DS 1038.1, Fire Demo 1031.9, Incinerate Pandemic 1007.6, Incinerate DS 993.5). Higher or Lower and Guess the DPS use the new numbers.
+
 ## v0.2.33
 - The Forever Warlock Sim's newest numbers. The sim now uses Phase 1 best-in-slot gear instead of pre-raid gear, so every build gains about 85 to 130 DPS. Shadow Demo moves from third to first (Undead: Shadow Demo 1053.1, Wrack DS 1038.1, Fire Demo 1031.9, Incinerate Pandemic 1007.6, Incinerate DS 993.5). Higher or Lower and Guess the DPS use the new numbers and now say "Phase 1 best-in-slot gear".
 
