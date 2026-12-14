@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.35
+- The Forever Warlock Sim's newest numbers, with the raid item buff of 14 December 2026. Every build's best-in-slot gear now has Soulrip Staff, so every build gains 28 to 46 DPS. The build order stays the same (Undead: Shadow Demo 1088.2, Wrack DS 1075.2, Fire Demo 1065.8, Incinerate Pandemic 1038.2, Incinerate DS 1023.3). Higher or Lower and Guess the DPS use the new numbers.
+- Higher or Lower: Fire Demo and Wrack DS now cast Death Coil, so they have a card for it. The Incinerate builds now have all the hit they need, so 1% hit is worth 0 DPS to them.
+
 ## v0.2.34
 - The Forever Warlock Sim's newest numbers. Trinkets that summon a pet are no longer counted, and Shadow Demo now wears Therazane's Touch, so Shadow Demo loses 4 to 7 DPS. It is still first, and the other builds stay the same (Undead: Shadow Demo 1047.6, Wrack DS 1038.1, Fire Demo 1031.9, Incinerate Pandemic 1007.6, Incinerate DS 993.5). Higher or Lower and Guess the DPS use the new numbers.
 
