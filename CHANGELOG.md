@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.36
+- The Forever Warlock Sim's newest numbers. New Barrow Deeps items in the best-in-slot gear, and Spell Pierce now also helps spells like Immolate and Incinerate land, so every build gains 18 to 27 DPS. The build order stays the same (Undead: Shadow Demo 1106.8, Wrack DS 1095.7, Fire Demo 1085.6, Incinerate Pandemic 1060.8, Incinerate DS 1048.4). Higher or Lower and Guess the DPS use the new numbers.
+- Higher or Lower: Fire Demo no longer casts Death Coil, so its card for it is gone again.
+
 ## v0.2.35
 - The Forever Warlock Sim's newest numbers, with the raid item buff of 14 December 2026. Every build's best-in-slot gear now has Soulrip Staff, so every build gains 28 to 46 DPS. The build order stays the same (Undead: Shadow Demo 1088.2, Wrack DS 1075.2, Fire Demo 1065.8, Incinerate Pandemic 1038.2, Incinerate DS 1023.3). Higher or Lower and Guess the DPS use the new numbers.
 - Higher or Lower: Fire Demo and Wrack DS now cast Death Coil, so they have a card for it. The Incinerate builds now have all the hit they need, so 1% hit is worth 0 DPS to them.
