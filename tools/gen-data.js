@@ -80,7 +80,7 @@ const sb = table.shadowBolt;
 const character = { gear: cfg.gear.name, sp: st.sp, critPct: Math.round(st.critPct * 100) / 100, hitPct: Math.min(st.hitPct, 99),
   hastePct: st.hastePct, critMult: sb.critMult, shadowBoltDmg: Math.round(sb.directDmg), shadowBoltCast: sb.cast,
   maxMana: Math.round(st.maxMana), maxHealth: Math.round(st.maxHealth), mp5: st.mp5, spi: Math.round(st.spi),
-  gcd: cfg.combat.gcd, tapMana: Math.round(WL.SPELLS.lifeTap.manaBase + st.spi), tapHealth: WL.SPELLS.lifeTap.healthCost };
+  gcd: cfg.combat.gcd, tapMana: Math.round(WL.SPELLS.lifeTap.manaBase + st.spi), tapHealth: Math.round(WL.SPELLS.lifeTap.healthCost + st.spi) };   // sim round 368: Life Tap costs healthCost + Spirit health
 // the spells as the standard character casts them (the sim's spell table: cast time, cost, damage per tick)
 const castTable = {};
 ['shadowBolt', 'corruption', 'baneOfAgony', 'immolate', 'incinerate', 'searingPain', 'conflagrate', 'shadowburn', 'drainLife', 'deathCoil'].forEach(k => {
