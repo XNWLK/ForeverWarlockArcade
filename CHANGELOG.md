@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.39
+- The Forever Warlock Sim's newest numbers. Shadow Demo now mostly casts Rank 2 Shadow Bolt, which gets full spell power, and gains 62 to 72 DPS (Undead 1110.1 to 1175.9, Orc 1120.1 to 1187.2). Spell power, hit, crit and haste are all worth more to it. The other builds stay the same, and so does the build order. Higher or Lower and Guess the DPS use the new numbers and count both ranks of Shadow Bolt together.
+
 ## v0.2.38
 - Shard & Mult: cards score in the order you click them (each shows its number), and you can move your talents left and right. Wins and your best hand count the moment the hand is played.
 - Spell Gems: a run is kept when you leave or reload. Five in a row always makes a Rain of Fire gem.
