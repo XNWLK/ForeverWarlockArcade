@@ -105,6 +105,9 @@ const engine = { ticks: {} };
     }
   }
 }
+// one spell under two keys in the sim (shadowBoltMax: Shadow Bolt at its highest rank): the games have it once
+const SAME_AS = {};
+for (const k of Object.keys(WL.SPELLS)) { const first = Object.keys(WL.SPELLS).find(q => WL.SPELLS[q].id === WL.SPELLS[k].id); if (first !== k) SAME_AS[k] = first; }
 const pictures = (() => { const ctx = { window: {} }; vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'web', 'icons.js'), 'utf8'), ctx); return ctx.window.ARCADE_ICONS; })();
 
 // ---- the comparison: a list of what is wrong with this data ----
@@ -117,7 +120,10 @@ function problemsOf(A) {
   const is = (what, have, want) => { if (!same(have, want)) bad.push(what + ': ' + show1(have) + ', the sim has ' + show1(want)); };
   // spells: every field used or explained
   for (const k of Object.keys(A.SPELLS)) if (!WL.SPELLS[k]) bad.push('spell ' + k + ' is gone from the sim');
+  const seen = {};
+  for (const k of Object.keys(A.SPELLS)) for (const f of ['id', 'name']) { const v = f + ' ' + A.SPELLS[k][f]; if (seen[v]) bad.push('spells ' + seen[v] + ' and ' + k + ' have the same ' + v + ': twice in the puzzles'); seen[v] = k; }
   for (const k of Object.keys(WL.SPELLS)) {
+    if (SAME_AS[k]) continue;
     const s = WL.SPELLS[k], o = A.SPELLS[k];
     if (!o) { bad.push('spell ' + k + ' is missing'); continue; }
     for (const f of Object.keys(s)) {
@@ -183,8 +189,10 @@ function problemsOf(A) {
   R.results.forEach((r, i) => {
     if (r.race !== 'human') return;
     const all = Object.values(r.bySpell).reduce((a, x) => a + x.dmg, 0);
-    for (const s of Object.keys(r.bySpell)) {
-      const x = r.bySpell[s], share = 100 * x.dmg / all, row = RES.spells.find(q => q.build === R.keys[i] && q.spell === s);
+    const sum = {};
+    for (const s of Object.keys(r.bySpell)) { const t = sum[SAME_AS[s] || s] = sum[SAME_AS[s] || s] || { dmg: 0, casts: 0 }; t.dmg += r.bySpell[s].dmg; t.casts += r.bySpell[s].casts || 0; }
+    for (const s of Object.keys(sum)) {
+      const x = sum[s], share = 100 * x.dmg / all, row = RES.spells.find(q => q.build === R.keys[i] && q.spell === s);
       const line = s + ' ' + share.toFixed(2) + '% of ' + R.keys[i];
       if (row) { is('damage of ' + s + ' in ' + R.keys[i], row.dmg, Math.round(x.dmg)); is('casts of ' + s + ' in ' + R.keys[i], row.casts, one(x.casts)); if (!row.name) bad.push(line + ' has no name'); }
       else if (x.dmg > 0) { if (TRINKET.test(s) || share < SMALL) small.push(line); else bad.push('damage without a row in A.RESULTS: ' + line + ' - name it in gen-data.js'); }
@@ -214,6 +222,7 @@ const BREAK = {
   'a talent without a spell id': A => { delete A.TALENTS.nightfall.spell; },
   'a spell without a picture': A => { A.SPELLS.wrack.id = 1; },
   'an old cast time': A => { A.CAST.corruption.cast = 1.5; },
+  'a spell twice': A => { A.SPELLS.shadowBoltMax = Object.assign({}, A.SPELLS.shadowBolt, { name: 'Shadow Bolt (highest rank)' }); },
   'an old curse': A => { A.CURSE_ELEMENTS_PCT = 8; },
 };
 const missed = Object.keys(BREAK).filter(k => { const A = JSON.parse(JSON.stringify(D)); BREAK[k](A); return !problemsOf(A).length; });

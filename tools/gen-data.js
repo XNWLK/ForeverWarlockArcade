@@ -59,7 +59,19 @@ const nodes = {};
 // (a field the sim has and this list has not: tools/check-data.js fails until it is used here or explained there)
 const SPELL_FIELDS = ['id', 'name', 'school', 'tree', 'kind', 'base', 'coef', 'tickBase', 'tickCoef', 'tickEvery', 'duration', 'ramp', 'cast', 'cost', 'cd'];
 const spells = {};
+// The sim can list one spell twice (since v289: shadowBoltMax, "Shadow Bolt (highest rank)", next to a build's lower-rank
+// Shadow Bolt). For the games it is one spell: twice in the list would be two same icons and names in the puzzles, and the
+// damage rows below are added up. SAME_AS: the second key -> the first with that spell id.
+const SAME_AS = {}, KEY_OF_ID = {};
 Object.keys(WL.SPELLS).forEach(k => {
+  const s = WL.SPELLS[k], first = KEY_OF_ID[s.id];
+  if (s.id === undefined || !first) { KEY_OF_ID[s.id] = k; return; }
+  const other = SPELL_FIELDS.filter(f => f !== 'name' && JSON.stringify(s[f]) !== JSON.stringify(WL.SPELLS[first][f]));
+  if (other.length) throw new Error(k + ' and ' + first + ' have the same spell id but not the same ' + other.join(', '));
+  SAME_AS[k] = first;
+});
+Object.keys(WL.SPELLS).forEach(k => {
+  if (SAME_AS[k]) return;
   const s = WL.SPELLS[k], o = {};
   SPELL_FIELDS.forEach(f => { if (s[f] !== undefined) o[f] = s[f]; });
   const text = WL.SPELL_TEXT && WL.SPELL_TEXT[s.id];
@@ -139,8 +151,13 @@ let hl = null;
     hl.dps.push({ build: key, race: RACE[r.race] || r.race, dps: Math.round(r.dps * 10) / 10 });
     if (r.race !== 'human') return;
     const all = Object.keys(r.bySpell).reduce((a, s) => a + r.bySpell[s].dmg, 0);
+    const sum = {};   // one row per spell the games know
     Object.keys(r.bySpell).forEach(s => {
-      const x = r.bySpell[s], o = WL.SPELLS[s] || OTHER[s], share = 100 * x.dmg / all;
+      const t = sum[SAME_AS[s] || s] = sum[SAME_AS[s] || s] || { dmg: 0, casts: 0 };
+      t.dmg += r.bySpell[s].dmg; t.casts += r.bySpell[s].casts || 0;
+    });
+    Object.keys(sum).forEach(s => {
+      const x = sum[s], o = WL.SPELLS[s] || OTHER[s], share = 100 * x.dmg / all;
       if (!o) { if (x.dmg > 0) (LEFT_OUT.test(s) || share < 1 ? left : unnamed).push(s + ' ' + share.toFixed(2) + '% of ' + key); return; }
       if (x.dmg < 500) return;
       hl.spells.push({ build: key, spell: s, name: o.name, icon: OTHER[s] && OTHER[s].icon, dmg: Math.round(x.dmg), casts: Math.round(x.casts * 10) / 10 });
