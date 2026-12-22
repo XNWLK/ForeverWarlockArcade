@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.38
+- Shard & Mult: cards score in the order you click them (each shows its number), and you can move your talents left and right. Wins and your best hand count the moment the hand is played.
+- Spell Gems: a run is kept when you leave or reload. Five in a row always makes a Rain of Fire gem.
+- Perfect Rotation: Bane of Agony now builds up like in the game (its last ticks hit hardest), so the best orders are new. Stars stay, best scores from the old numbers are reset. The fight ends as soon as no spell can add damage.
+- Warlock Connections: no more second fair answers in the puzzles. A puzzle you had started today may begin again.
+- Guess the DPS: every round asks all four kinds of question, and never the same question twice. Demonic Brand is now in the quizzes.
+- A Stop button ends a running round in the timed games.
+- New game asks first before it wipes a running game in Spell Gems, Grimoire Pairs, Felsweeper and Demon 2048. In Pentagram Push, Undo right after a restart brings your try back.
+- Your best is saved while you play in Shard Stack, Drain Snake, Flappy Imp and Fel Runner.
+- Movement keys no longer start a new round: only Enter, Space, a click or the button does. Letters you type in the bag search or a mail stay there.
+- Fel Runner: a jump pressed just before landing counts. Tap Tap DPS: the lanes light up when you press them.
+- Shadow Pegs: hold to aim, let go to shoot. The arrow keys work while the mouse rests on the board.
+- Felsweeper and Grimoire Pairs: the board is covered while the game is paused.
+- Crits no longer play the whisper sound.
+- Browser: the page loads much faster. On phones there is a full screen button, zooming, two thumbs at once, and letter buttons in Type to Cast.
+- The Forever Warlock Sim's newest numbers: hit is worth more for the Pact Shadow Bolt build and the two Incinerate builds. No damage changed.
+
 ## v0.2.37
 - Keys in combat: an open arcade window no longer keeps your keys when a fight starts. The round pauses and your keys go to the game.
 - Pause: a running round stops while you read the help ("?"), when a fight starts, and in the browser when you switch to another tab or window. A click or Space goes on after a short 3-2-1.
