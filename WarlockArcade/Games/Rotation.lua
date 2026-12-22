@@ -1,34 +1,40 @@
 -- Perfect Rotation: a short fight, a timeline, five spells. Put the casts in the order that deals the most damage.
--- The fight is the sim's standard character: real cast times, the 1.5 s global cooldown, real mana costs and damage.
--- A damage-over-time spell only counts the ticks that land before the fight ends, and casting it again while it is
--- still on the target throws away the ticks it had left. A search finds the best order it can - that is the target;
--- stars for 90%, 97% and 100% of it.
+-- The fight is the sim's standard character: real cast times, the global cooldown, real mana costs and damage.
+-- A damage-over-time spell only counts the ticks that land before the fight ends (Bane of Agony's first ticks are weak,
+-- its last ones strong), and casting it again while it is still on the target throws away the ticks it had left. A
+-- search finds the best order it can - that is the target; stars for 90%, 97% and 100% of it.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
 local floor, min, max = math.floor, math.min, math.max
+local FULL, GCD = A.CHARACTER.maxMana, A.CHARACTER.gcd
 
 local P = {}
 A.RotationRules = P
 P.SPELLS = { 'shadowBolt', 'corruption', 'baneOfAgony', 'immolate', 'lifeTap' }
 P.DOTS = { corruption = true, baneOfAgony = true, immolate = true }
 P.PUZZLES = {
-  { name = 'The opener', len = 12, mana = 6126, note = 'A short fight with full mana. What goes first?', best = 'corruption baneOfAgony immolate shadowBolt shadowBolt shadowBolt' },
-  { name = 'Short and sharp', len = 18, mana = 6126, note = 'Long enough for every DoT to tick a few times?', best = 'corruption baneOfAgony immolate shadowBolt shadowBolt shadowBolt shadowBolt shadowBolt' },
-  { name = 'Running dry', len = 24, mana = 900, note = 'Little mana: when does Life Tap pay off?', best = 'immolate baneOfAgony corruption lifeTap immolate shadowBolt lifeTap shadowBolt shadowBolt lifeTap shadowBolt' },
-  { name = 'Half a minute', len = 30, mana = 6126, note = 'Full mana, thirty seconds.', best = 'immolate baneOfAgony shadowBolt shadowBolt corruption baneOfAgony immolate shadowBolt shadowBolt shadowBolt shadowBolt shadowBolt' },
-  { name = 'On empty', len = 30, mana = 300, note = 'Almost no mana at the start.', best = 'lifeTap baneOfAgony shadowBolt corruption lifeTap shadowBolt immolate lifeTap shadowBolt shadowBolt lifeTap shadowBolt shadowBolt lifeTap' },
-  { name = 'The long one', len = 45, mana = 2000, note = 'Keep your DoTs up without clipping them.', best = 'baneOfAgony immolate corruption shadowBolt shadowBolt immolate lifeTap shadowBolt baneOfAgony lifeTap shadowBolt corruption lifeTap immolate shadowBolt lifeTap shadowBolt shadowBolt lifeTap shadowBolt shadowBolt' },
+  { name = 'The opener', len = 12, mana = FULL, note = 'A short fight with full mana. Which spells pay off?', best = 'shadowBolt shadowBolt shadowBolt shadowBolt' },
+  { name = 'Short and sharp', len = 18, mana = FULL, note = 'Long enough for every DoT to tick a few times?', best = 'baneOfAgony corruption immolate shadowBolt shadowBolt shadowBolt shadowBolt' },
+  { name = 'Running dry', len = 24, mana = 900, note = 'Little mana: when does Life Tap pay off?', best = 'baneOfAgony corruption immolate lifeTap immolate shadowBolt lifeTap shadowBolt shadowBolt lifeTap shadowBolt' },
+  { name = 'Half a minute', len = 30, mana = FULL, note = 'Full mana, thirty seconds.', best = 'immolate baneOfAgony corruption baneOfAgony shadowBolt shadowBolt immolate shadowBolt shadowBolt shadowBolt shadowBolt shadowBolt' },
+  { name = 'On empty', len = 30, mana = 300, note = 'Almost no mana at the start.', best = 'lifeTap baneOfAgony shadowBolt corruption lifeTap shadowBolt immolate lifeTap shadowBolt shadowBolt lifeTap shadowBolt shadowBolt' },
+  { name = 'The long one', len = 45, mana = 2000, note = 'Keep your DoTs up without clipping them.', best = 'baneOfAgony immolate corruption shadowBolt shadowBolt immolate lifeTap shadowBolt shadowBolt lifeTap corruption baneOfAgony lifeTap immolate shadowBolt lifeTap shadowBolt shadowBolt lifeTap shadowBolt' },
 }
--- (best: the order P.best found, stored so a puzzle opens at once; tools/check-rotation.js checks it is still the best)
+-- (best: the order P.best found, also with a much wider search, stored so a puzzle opens at once; tools/check-rotation.js
+-- checks that a new search finds nothing better)
 P.STARS = { 0.9, 0.97, 0.9995 }
 
 local function critFactor() local ch = A.CHARACTER; return 1 + ch.critPct / 100 * (ch.critMult - 1) end
+local INFO = { lifeTap = { cast = 0, cost = 0, direct = 0 } }
 function P.info(key)
+  if INFO[key] then return INFO[key] end
   local c = A.CAST[key]
-  if key == 'lifeTap' then return { cast = 0, cost = 0, direct = 0 } end
-  return { cast = c.cast, cost = c.cost, direct = (c.direct or 0) * critFactor(), tick = c.tick, ticks = c.ticks, every = c.every }
+  INFO[key] = { cast = c.cast, cost = c.cost, direct = (c.direct or 0) * critFactor(), tick = c.tick, ticks = c.ticks, every = c.every, ramp = c.ramp }
+  return INFO[key]
 end
+-- the damage of a DoT's n-th tick (i = P.info): Bane of Agony builds up
+function P.tickDmg(i, n) return i.tick * (i.ramp and i.ramp[n] or 1) end
 
 -- a state of the fight: time, mana, damage counted, and the ticks of each DoT still to come
 function P.start(level)
@@ -40,17 +46,9 @@ local function copy(s)
   for k, list in pairs(s.ticks) do n.ticks[k] = list end
   return n
 end
--- can this spell be cast now? (time left in the fight, mana)
-function P.can(s, key)
-  if s.t >= s.len - 0.001 then return false, 'The fight is over' end
-  local i = P.info(key)
-  if s.mana + 0.001 < i.cost then return false, 'Not enough mana' end
-  return true
-end
--- the state after casting a spell (s itself is not changed). keepLog: remember the casts and ticks for the timeline
-function P.cast(s, key, keepLog)
-  local ok, why = P.can(s, key)
-  if not ok then return nil, why end
+-- the state after casting a spell (s itself is not changed), nil without the time or the mana for it
+local function step(s, key, keepLog)
+  if s.t >= s.len - 0.001 or s.mana + 0.001 < P.info(key).cost then return nil end
   local ch = A.CHARACTER
   local i = P.info(key)
   local n = copy(s)
@@ -68,9 +66,8 @@ function P.cast(s, key, keepLog)
     local old = n.ticks[key]
     if old then
       local lost = 0
-      for _, tt in ipairs(old) do if tt > done + 0.0001 then lost = lost + 1 end end
+      for k, tt in ipairs(old) do if tt > done + 0.0001 then lost = lost + 1; n.dmg = n.dmg - P.tickDmg(i, k) end end   -- (the k-th in the list is the k-th tick)
       if lost > 0 then
-        n.dmg = n.dmg - lost * i.tick
         n.clipped = n.clipped + lost
         if keepLog then
           for _, c in ipairs(n.casts) do if c.key == key then for _, tk in ipairs(c.ticks) do if tk.t > done + 0.0001 then tk.clipped = true end end end end
@@ -81,7 +78,12 @@ function P.cast(s, key, keepLog)
     if done <= n.len + 0.0001 then
       for k = 1, i.ticks do
         local tt = done + k * i.every
-        if tt <= n.len + 0.0001 then list[#list + 1] = tt; n.dmg = n.dmg + i.tick; if log then log.ticks[#log.ticks + 1] = { t = tt, dmg = i.tick } end end
+        if tt <= n.len + 0.0001 then
+          local d = P.tickDmg(i, k)
+          list[#list + 1] = tt
+          n.dmg = n.dmg + d
+          if log then log.ticks[#log.ticks + 1] = { t = tt, dmg = d } end
+        end
       end
     end
     n.ticks[key] = list
@@ -97,6 +99,39 @@ function P.cast(s, key, keepLog)
   end
   return n
 end
+-- the fight is over when its time is filled, or when no cast can add damage any more, not even after a few Life Taps:
+-- nobody has to add spells that do nothing
+function P.over(s)
+  if s.over == nil then
+    local sb = P.info('shadowBolt')
+    local over = s.t >= s.len - 0.001
+    if not over and (s.t + sb.cast > s.len + 0.0001 or s.mana + 0.001 < sb.cost) then
+      over = true
+      local x = s
+      while x and over do
+        for _, key in ipairs(P.SPELLS) do
+          local n = step(x, key)
+          if n and n.dmg > s.dmg + 0.01 then over = false; break end
+        end
+        x = step(x, 'lifeTap')
+      end
+    end
+    s.over = over
+  end
+  return s.over
+end
+-- can this spell be cast now? (time left in the fight, mana)
+function P.can(s, key)
+  if P.over(s) then return false, 'The fight is over' end
+  if s.mana + 0.001 < P.info(key).cost then return false, 'Not enough mana' end
+  return true
+end
+-- the state after casting a spell. keepLog: remember the casts and ticks for the timeline
+function P.cast(s, key, keepLog)
+  local ok, why = P.can(s, key)
+  if not ok then return nil, why end
+  return step(s, key, keepLog)
+end
 -- a whole order of spells, from the start
 function P.run(level, seq, keepLog)
   local s = P.start(level)
@@ -107,44 +142,67 @@ function P.run(level, seq, keepLog)
   end
   return s
 end
-function P.over(s) return s.t >= s.len - 0.001 end
 
--- the best order the search finds: a beam over the number of casts, keeping the most promising states (the damage
--- counted so far, plus what a Shadow Bolt filler would add in the time left); the same states merged
+-- the best order the search finds. It goes through the fight in time: of all the states at one moment it goes on with
+-- the most promising ones (the damage counted so far, plus what Shadow Bolts would add in the time left, less the Life
+-- Taps they still need, plus what a DoT gains over them where its last cast does not reach); the same states are merged.
+-- Always the same answer: nothing here depends on the order of pairs().
 function P.best(level, width)
-  width = width or 300
-  local s0 = P.start(level)
-  s0.seq = {}
-  local sbDps = P.info('shadowBolt').direct / P.info('shadowBolt').cast
-  local beam, best = { s0 }, nil
-  for depth = 1, 60 do
-    local nextList, seen = {}, {}
-    for _, s in ipairs(beam) do
-      local any = false
-      for _, key in ipairs(P.SPELLS) do
-        local n = P.cast(s, key)
-        if n then
-          any = true
-          local seq = {}
-          for k, x in ipairs(s.seq) do seq[k] = x end
-          seq[#seq + 1] = key
-          n.seq = seq
-          n.score = n.dmg + max(0, n.len - n.t) * sbDps
-          local sig = string.format('%.1f|%d', n.t, floor(n.mana / 25))
-          for _, d in ipairs({ 'corruption', 'baneOfAgony', 'immolate' }) do local l = n.ticks[d]; sig = sig .. '|' .. (l and #l > 0 and string.format('%.1f', l[#l]) or '-') end
-          if not seen[sig] or seen[sig].dmg < n.dmg then seen[sig] = n end
-        end
-      end
-      if not any and (not best or s.dmg > best.dmg) then best = s end
-    end
-    for _, n in pairs(seen) do nextList[#nextList + 1] = n end
-    if #nextList == 0 then break end
-    table.sort(nextList, function(a, b) return a.score > b.score end)
-    beam = {}
-    for k = 1, min(width, #nextList) do beam[k] = nextList[k] end
+  width = width or 150
+  local sb, ch = P.info('shadowBolt'), A.CHARACTER
+  local sbDps, sbMps = sb.direct / sb.cast, sb.cost / sb.cast - ch.mp5 / 5
+  local DOTS, gain, lasts = { 'corruption', 'baneOfAgony', 'immolate' }, {}, {}
+  for _, d in ipairs(DOTS) do
+    local i = P.info(d)
+    lasts[d] = i.ticks * i.every
+    gain[d] = max(0, i.direct + i.tick * i.ticks - max(ch.gcd, i.cast) * sbDps) / lasts[d]
   end
-  for _, s in ipairs(beam) do if P.over(s) and (not best or s.dmg > best.dmg) then best = s end end
-  return best.dmg, best.seq
+  local function promise(s)
+    local left = max(0, s.len - s.t)
+    local sum = s.dmg + sbDps * (left - max(0, left * sbMps - s.mana) / ch.tapMana * ch.gcd)
+    for _, d in ipairs(DOTS) do
+      local l = s.ticks[d]
+      sum = sum + gain[d] * max(0, s.len - max(s.t, l and l[1] and l[1] - P.info(d).every + lasts[d] or 0))
+    end
+    return sum
+  end
+  local s0 = P.start(level)
+  s0.score, s0.nr = 0, 0
+  local at, count, best = { [0] = { list = { s0 }, seen = {} } }, 0, nil     -- the states by tenth of a second
+  for tenth = 0, s0.len * 10 do
+    local here = at[tenth]
+    at[tenth] = nil
+    if here then
+      table.sort(here.list, function(a, b) if a.score ~= b.score then return a.score > b.score end; return a.nr < b.nr end)
+      for i = 1, min(width, #here.list) do
+        local s, any = here.list[i], false
+        for _, key in ipairs(P.SPELLS) do
+          local n = P.cast(s, key)
+          if n then
+            any = true
+            count = count + 1
+            n.from, n.key, n.nr, n.score = s, key, count, promise(n)
+            if P.over(n) then if not best or n.dmg > best.dmg + 1e-6 then best = n end
+            else
+              local sig = tostring(floor(n.mana / 25))
+              -- (the first tick too: with the same last one, the fight's end, an older Bane of Agony has stronger ticks to lose)
+              for _, d in ipairs(DOTS) do local l = n.ticks[d]; sig = sig .. '|' .. (l and #l > 0 and string.format('%.1f %.1f', l[1], l[#l]) or '-') end
+              local slot = floor(n.t * 10 + 0.5)
+              local b = at[slot] or { list = {}, seen = {} }
+              at[slot] = b
+              local k = b.seen[sig]
+              if not k then b.list[#b.list + 1] = n; b.seen[sig] = #b.list
+              elseif b.list[k].dmg < n.dmg then b.list[k] = n end
+            end
+          end
+        end
+        if not any and (not best or s.dmg > best.dmg) then best = s end
+      end
+    end
+  end
+  local seq, s = {}, best
+  while s.from do table.insert(seq, 1, s.key); s = s.from end
+  return best.dmg, seq
 end
 function P.stars(dmg, target)
   local n = 0
@@ -166,6 +224,7 @@ function G.create(parent)
   g.db = A.db('rotation')
   g.level = g.db.level or 1
   g.targets = {}
+  g:dropOldBests()
   g.blocks, g.tickViews = {}, {}
   g:build()
   g.f:Hide()
@@ -192,7 +251,7 @@ function G:build()
     b.icon = K.icon(b, 38, A.SPELLS[key].id); b.icon:SetPoint('LEFT', 10, 0)
     b.name = K.text(b, 13, C.text, 'LEFT'); b.name:SetPoint('TOPLEFT', b.icon, 'TOPRIGHT', 8, -1); b.name:SetText(A.SPELLS[key].name)
     local inf = P.info(key)
-    b.sub = K.text(b, 10, C.dim, 'LEFT'); b.sub:SetPoint('TOPLEFT', b.name, 'BOTTOMLEFT', 0, -4)
+    b.sub = K.text(b, 11, C.dim, 'LEFT'); b.sub:SetPoint('TOPLEFT', b.name, 'BOTTOMLEFT', 0, -4)
     b.sub:SetText(key == 'lifeTap' and ('+' .. A.CHARACTER.tapMana .. ' mana, instant') or ((inf.cast > 0 and (K.dec(inf.cast, 1) .. ' s cast') or 'instant') .. ', ' .. inf.cost .. ' mana'))
     b.hl = K.shape(b, 'HIGHLIGHT', 'rr6'); b.hl:SetAllPoints(); b.hl:SetVertexColor(1, 1, 1, 0.07)
     b.key = key
@@ -209,7 +268,7 @@ function G:build()
   self.scale = {}
   for k = 0, 60, 3 do
     local m = K.rect(self.tl, 'BORDER', { 1, 1, 1 }, 0.06); m:SetWidth(1); m:SetPoint('TOP', self.tl, 'TOPLEFT', 0, 0); m:SetPoint('BOTTOM', self.tl, 'BOTTOMLEFT', 0, 0)
-    local t = K.text(self.tl, 9, C.faint, 'LEFT', K.FONT_NUM); t:SetPoint('BOTTOMLEFT', m, 'BOTTOMLEFT', 3, 3)
+    local t = K.text(self.tl, 11, C.faint, 'LEFT', K.FONT_NUM); t:SetPoint('BOTTOMLEFT', m, 'BOTTOMLEFT', 3, 3)
     self.scale[#self.scale + 1] = { mark = m, text = t, s = k }
   end
   self.lanes = {}
@@ -217,7 +276,7 @@ function G:build()
   for i, x in ipairs(names) do
     self.lanes[x[1]] = -64 - (i - 1) * 22
     local band = K.rect(self.tl, 'BORDER', SCOL[x[1]], 0.06); band:SetPoint('TOPLEFT', 0, self.lanes[x[1]] + 7); band:SetPoint('TOPRIGHT', 0, self.lanes[x[1]] + 7); band:SetHeight(14)
-    local lab = K.text(self.tl, 9, SCOL[x[1]], 'LEFT'); lab:SetPoint('LEFT', band, 'LEFT', 4, 0); lab:SetText(x[2] .. ' ticks')
+    local lab = K.text(self.tl, 11, SCOL[x[1]], 'LEFT'); lab:SetPoint('LEFT', band, 'LEFT', 4, 0); lab:SetText(x[2] .. ' ticks')
   end
   -- the results
   local y = TLY - 112
@@ -250,11 +309,14 @@ end
 function G:spellTip(key)
   local i = P.info(key)
   local lines = { { A.SPELLS[key].name, { 1, 1, 1 } } }
-  if key == 'lifeTap' then lines[#lines + 1] = { 'Gives ' .. A.CHARACTER.tapMana .. ' mana. Instant (1.5 s global cooldown).', C.gold }
+  local instant = 'Instant (' .. K.dec(GCD, 1) .. ' s global cooldown)'
+  if key == 'lifeTap' then lines[#lines + 1] = { 'Gives ' .. A.CHARACTER.tapMana .. ' mana. ' .. instant .. '.', C.gold }
   else
-    lines[#lines + 1] = { (i.cast > 0 and (K.dec(i.cast, 1) .. ' s cast') or 'Instant (1.5 s global cooldown)') .. ' - ' .. i.cost .. ' mana', C.gold }
+    lines[#lines + 1] = { (i.cast > 0 and (K.dec(i.cast, 1) .. ' s cast') or instant) .. ' - ' .. i.cost .. ' mana', C.gold }
     if i.direct > 0 then lines[#lines + 1] = { K.num(i.direct) .. ' damage when the cast ends (crits counted)', C.text } end
-    if i.tick then lines[#lines + 1] = { i.ticks .. ' ticks of ' .. K.num(i.tick) .. ', one every ' .. i.every .. ' s', C.text } end
+    if i.ramp then
+      lines[#lines + 1] = { i.ticks .. ' ticks, one every ' .. i.every .. ' s. They build up: ' .. K.num(P.tickDmg(i, 1)) .. ' damage at first, ' .. K.num(P.tickDmg(i, i.ticks)) .. ' at the end (' .. K.num(i.tick * i.ticks) .. ' in all).', C.text }
+    elseif i.tick then lines[#lines + 1] = { i.ticks .. ' ticks of ' .. K.num(i.tick) .. ', one every ' .. i.every .. ' s', C.text } end
     if P.DOTS[key] then lines[#lines + 1] = { 'Cast again while it ticks and the ticks it had left are lost.', C.dim } end
   end
   local ok, why = self.s and P.can(self.s, key)
@@ -272,18 +334,29 @@ function G:open(level)
   A.sound('select')
 end
 -- the target: the stored best order (searched again only if there is none)
-function G:target()
-  local t = self.targets[self.level]
+function G:target(level)
+  level = level or self.level
+  local t = self.targets[level]
   if not t then
-    local stored = P.PUZZLES[self.level].best
+    local stored = P.PUZZLES[level].best
     local seq = {}
     if stored then for k in stored:gmatch('%a+') do seq[#seq + 1] = k end end
-    local dmg = P.run(self.level, seq).dmg
-    if not stored then dmg, seq = P.best(self.level) end
+    local dmg = P.run(level, seq).dmg
+    if not stored then dmg, seq = P.best(level) end
     t = { dmg = dmg, seq = seq }
-    self.targets[self.level] = t
+    self.targets[level] = t
   end
   return t
+end
+-- Saved damage only means something with the numbers it was made with (since v0.2.38 each one is saved with its puzzle's
+-- target): when a new version changes a puzzle's numbers, its best damage is forgotten. Stars once earned stay.
+function G:dropOldBests()
+  local db = self.db
+  if not db.best then return end
+  db.target = db.target or {}
+  for i in ipairs(P.PUZZLES) do
+    if db.best[i] and not (db.target[i] and math.abs(db.target[i] - self:target(i).dmg) < 0.5) then db.best[i], db.target[i] = nil, nil end
+  end
 end
 function G:Show() self.f:Show(); if not self.seq then self:open(self.level) else self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
@@ -310,6 +383,8 @@ function G:finish()
   self.db.best = self.db.best or {}
   self.db.stars[self.level] = max(self.db.stars[self.level] or 0, stars)
   self.db.best[self.level] = max(self.db.best[self.level] or 0, self.s.dmg)
+  self.db.target = self.db.target or {}
+  self.db.target[self.level] = t.dmg
   local beat = self.s.dmg > t.dmg + 0.5
   self.msg:SetText(beat and 'You beat the search - nice!' or stars == 3 and 'Perfect - as good as the best order found!' or stars > 0 and (stars .. (stars == 1 and ' star' or ' stars') .. ' - can you find more?') or 'Below 90% of the target - try another order')
   A.sound(stars >= 3 and 'win' or stars > 0 and 'levelup' or 'lose')
@@ -428,9 +503,11 @@ A.RegisterGame({
   help = {
     '|cffffd040Put the casts of a short fight in the order that deals the most damage.|r Click the spells (or press 1-5) to add them; Backspace takes one back.',
     ' ',
-    'The fight is the Forever Warlock Sim\'s standard character: real cast times, the 1.5 s global cooldown, real mana costs and damage, mana coming back slowly, ' .. A.CHARACTER.tapMana .. ' mana per Life Tap.',
+    'The fight is the Forever Warlock Sim\'s standard character: real cast times, the ' .. K.dec(GCD, 1) .. ' s global cooldown, real mana costs and damage, mana coming back slowly, ' .. A.CHARACTER.tapMana .. ' mana per Life Tap.',
     ' ',
-    'A damage-over-time spell only counts the ticks that land before the fight ends (the dots on the timeline). Cast it again while it still ticks and the ticks it had left are lost (red dots).',
+    'A damage-over-time spell only counts the ticks that land before the fight ends (the dots on the timeline). Cast it again while it still ticks and the ticks it had left are lost (red dots). Bane of Agony starts weak and builds up, so its last ticks are worth the most.',
+    ' ',
+    'A cast that ends after the fight deals nothing. The fight is scored as soon as no spell can add damage any more.',
     ' ',
     'The target is the best order a search found. Stars for 90%, 97% and 100% of it - and if you beat the search, you found something it missed.',
   },

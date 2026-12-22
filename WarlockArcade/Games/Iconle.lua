@@ -190,7 +190,7 @@ function G:build()
   end
   self.msg = K.text(f, 15, C.gold, 'CENTER'); self.msg:SetPoint('TOP', f, 'TOPLEFT', LX + (BIG + 16) / 2, LY - BIG - 26 - I.MAX * 28 - 4)
   self.msg2 = K.text(f, 11, C.dim, 'CENTER'); self.msg2:SetPoint('TOP', self.msg, 'BOTTOM', 0, -5); self.msg2:SetWidth(BIG + 16); self.msg2:SetWordWrap(true)
-  self.stats = K.text(f, 10, C.faint, 'CENTER'); self.stats:SetPoint('TOP', self.msg2, 'BOTTOM', 0, -5); self.stats:SetWidth(BIG + 16); self.stats:SetWordWrap(true)
+  self.stats = K.text(f, 11, C.faint, 'CENTER'); self.stats:SetPoint('TOP', self.msg2, 'BOTTOM', 0, -5); self.stats:SetWidth(BIG + 16); self.stats:SetWordWrap(true)
 end
 
 function G:openDaily()
@@ -278,25 +278,36 @@ function G:refresh(animate)
     end
   end
   self.matches = n
-  self.searchT:SetText(self.search == '' and K.paint(C.faint, 'Type to search the names...') or (self.search .. K.paint(C.gold, '_') .. K.paint(C.faint, '   ' .. n .. ' found' .. (n == 1 and ' - Enter guesses it' or ''))))
+  self.searchT:SetText(s.done and K.paint(C.faint, 'Finished - click Practice for another icon') or self.search == '' and K.paint(C.faint, 'Type to search the names...') or (self.search .. K.paint(C.gold, '_') .. K.paint(C.faint, '   ' .. n .. ' found' .. (self:typed() and ' - Enter guesses ' .. (n == 1 and 'it' or self:typed()) or ''))))
   -- messages
   if s.done then
     self.msg:SetText(s.won and ('Got it in ' .. #s.guesses .. '!') or a and ('It was ' .. a.names[1]) or 'Today\'s icon is done')
     self.msg2:SetText(not a and '' or a.what .. (a.tree and (' - ' .. A.WarlockleRules.TREE_NAME[a.tree]) or '') .. (#a.names > 1 and ('  (also: ' .. table.concat(a.names, ', ', 2) .. ')') or ''))
   else
-    self.msg:SetText((I.MAX - #s.guesses) .. ' guesses left')
+    local left = I.MAX - #s.guesses
+    self.msg:SetText(left .. (left == 1 and ' guess left' or ' guesses left'))
     if #s.guesses >= I.HINT_AFTER then self.msg2:SetText('Hint: a ' .. (a.what:lower():gsub(' / ', ' and ')) .. (a.tree and (' of ' .. A.WarlockleRules.TREE_NAME[a.tree]) or ''))
     else self.msg2:SetText('') end
   end
   local db = self.db
   self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', solved ' .. (db.won or 0) .. ', streak ' .. A.WarlockleRules.streak(db.streak, db.lastDay) .. ', best ' .. (db.bestStreak or 0)) or 'Practice icons do not count for the streak')
 end
+-- the name Enter would guess: the one typed in full ("bane" is also inside other names), else the only one found
+function G:typed()
+  local only
+  for _, b in ipairs(self.nameBtns) do
+    if b.itemName:lower() == self.search then return b.itemName end
+    if b:IsShown() then only = b.itemName end
+  end
+  return self.matches == 1 and only or nil
+end
 function G:iconOfName(name)
   local a = I.named(name)
   return a and a.icon
 end
 
--- typing searches the list; Enter guesses when one name is left, Backspace and Escape edit the search
+-- typing searches the list; Enter guesses the name typed in full, or the only one left, Backspace and Escape edit the search. Once the icon is
+-- found or lost there is nothing to type: every key (W A S D ...) is the player's again
 function G:OnKey(key)
   local s = self.s
   if not s or s.done then return false end
@@ -304,8 +315,11 @@ function G:OnKey(key)
   if key == 'SPACE' and self.search ~= '' then self.search = self.search .. ' '; self:refresh(false); return true end
   if key == 'BACKSPACE' and self.search ~= '' then self.search = self.search:sub(1, -2); self:refresh(false); return true end
   if key == 'ESCAPE' and self.search ~= '' then self.search = ''; self:refresh(false); return true end
-  if key == 'ENTER' and self.matches == 1 then
-    for _, b in ipairs(self.nameBtns) do if b:IsShown() then self:guess(b.itemName); return true end end
+  if key == 'ENTER' and self.search ~= '' then
+    local name = self:typed()
+    if name then self:guess(name)
+    else self.msg2:SetText(self.matches == 0 and 'No such name - Backspace takes a letter back' or self.matches .. ' names left - keep typing or click one'); A.sound('error') end
+    return true
   end
   return false
 end

@@ -24,6 +24,31 @@ function T.keyLabel(k)
   if #k > 1 and k:match('^%u+$') then return k:sub(1, 1) .. k:sub(2):lower() end
   return k
 end
+-- keys that cannot be bound: while Ctrl or Alt is down every other key is the game client's (or the browser's), so the
+-- other lanes would stop working
+T.NOT_KEYS = { LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
+T.NOT_TEXT = 'Ctrl and Alt do not work here - press another key'
+-- the saved keys over the default ones; one that cannot be used gives its action the default key back (another free one
+-- if a different action has that now)
+function T.readKeys(saved, defaults)
+  saved = type(saved) == 'table' and saved or {}
+  local keys, used = {}, {}
+  for i in ipairs(defaults) do
+    local k = saved[i]
+    if type(k) == 'string' and not T.NOT_KEYS[k] and not used[k] then keys[i] = k; used[k] = true end
+  end
+  for i, k in ipairs(defaults) do if not keys[i] and not used[k] then keys[i] = k; used[k] = true end end
+  for i in ipairs(defaults) do
+    for _, k in ipairs(defaults) do if not keys[i] and not used[k] then keys[i] = k; used[k] = true end end
+  end
+  return keys
+end
+-- the picker's line: the highest best of the three speeds, with the speed's name
+function T.bestLine(best, speeds)
+  local top
+  for i in ipairs(speeds) do if best and best[i] and (not top or best[i] >= best[top]) then top = i end end
+  return top and ('Best: ' .. K.num(best[top]) .. ' (' .. speeds[top].name .. ')') or 'Play'
+end
 T.SPEEDS = { { name = 'Easy', x = 2 }, { name = 'Normal', x = 3 }, { name = 'Hard', x = 4 } }
 T.PERFECT, T.GOOD = 0.06, 0.13     -- seconds of song time either side of the note
 T.LEAD = 2                         -- seconds before the first note
@@ -222,10 +247,10 @@ function G:build()
     l:SetFrameLevel(board:GetFrameLevel() + 1)
     l.bg = K.rect(l, 'BACKGROUND', COL[i], 0.05); l.bg:SetAllPoints()
     if i > 1 then local sep = K.rect(l, 'BORDER', C.line, 0.6); sep:SetPoint('TOPLEFT'); sep:SetPoint('BOTTOMLEFT'); sep:SetWidth(1) end
-    l.flash = K.rect(l, 'ARTWORK', COL[i], 0); l.flash:SetAllPoints()
+    l.flash = K.rect(l, 'ARTWORK', COL[i], 1); l.flash:SetAllPoints(); l.flash:SetAlpha(0)   -- (an alpha of 0 in the colour itself would hide it for good)
     l.ring = l:CreateTexture(nil, 'ARTWORK', nil, 1); l.ring:SetTexture(K.MEDIA .. 'ring'); l.ring:SetSize(58, 58); l.ring:SetPoint('CENTER', l, 'BOTTOM', 0, HIT_Y); l.ring:SetVertexColor(COL[i][1], COL[i][2], COL[i][3], 0.9)
     l.key = K.text(l, 14, { 1, 1, 1 }, 'CENTER', K.FONT_NUM, 'OUTLINE'); l.key:SetPoint('TOP', l.ring, 'BOTTOM', 0, -6); l.key:SetText(T.keyLabel(self.keys[i]))
-    l.name = K.text(l, 10, C.dim, 'CENTER'); l.name:SetPoint('BOTTOM', 0, 6); l.name:SetText(A.SPELLS[T.LANES[i]].name)
+    l.name = K.text(l, 11, C.dim, 'CENTER'); l.name:SetPoint('BOTTOM', 0, 4); l.name:SetText(A.SPELLS[T.LANES[i]].name)
     l.lane = i
     l:RegisterForClicks('LeftButtonUp')
     l:SetScript('OnMouseDown', function(b) self:press(b.lane) end)
@@ -273,9 +298,7 @@ end
 
 -- the keys: self.keys[1..4] are the lanes, [5] Life Tap; saved in db.keys once changed
 function G:loadKeys()
-  self.keys = {}
-  local saved = type(self.db.keys) == 'table' and self.db.keys or {}
-  for i, k in ipairs(T.KEYS) do self.keys[i] = type(saved[i]) == 'string' and saved[i] or k end
+  self.keys = T.readKeys(self.db.keys, T.KEYS)
 end
 -- the action (1-4 a lane, 5 Life Tap) a key does: the player's keys first, then 1 2 3 4 for the lanes when free
 function G:actionOf(key)
@@ -298,7 +321,7 @@ function G:buildKeys()
     local y = -100 - (i - 1) * 52
     local icon = K.icon(p, 32, A.SPELLS[r[2]].id); icon:SetPoint('TOPLEFT', 14, y)
     local name = K.text(p, 13, C.text, 'LEFT'); name:SetPoint('TOPLEFT', icon, 'TOPRIGHT', 8, -1); name:SetText(A.SPELLS[r[2]].name)
-    local lane = K.text(p, 10, C.dim, 'LEFT'); lane:SetPoint('TOPLEFT', name, 'BOTTOMLEFT', 0, -3); lane:SetText(r[1])
+    local lane = K.text(p, 11, C.dim, 'LEFT'); lane:SetPoint('TOPLEFT', name, 'BOTTOMLEFT', 0, -3); lane:SetText(r[1])
     local b = K.button(p, 104, 30, '', function() self:startBinding(i) end, 'normal', 13)
     b:SetPoint('TOPRIGHT', -14, y - 1)
     p.rows[i] = b
@@ -340,6 +363,7 @@ function G:startBinding(i)
 end
 -- a key pressed while waiting for one: it becomes that action's key; an action that had it gets the old key instead
 function G:bindKey(key)
+  if T.NOT_KEYS[key] then self.keysPanel.msg:SetText(T.NOT_TEXT); return end   -- goes on waiting for a key
   local i = self.binding
   self.binding = nil
   local msg = ''
@@ -398,12 +422,22 @@ function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause(); if self.key
 function G:IsLive() return self.s ~= nil and not self.s.done end
 function G:OnPause() if self.s then T.pause(self.s) end end
 
-function G:play()
-  if self.keysPanel:IsShown() then self:closeKeys() end
-  self.s = T.newSong(self.speedIndex)
+function G:clearBoard()
   for _, v in pairs(self.used) do self:hideNote(v); self.notePool[#self.notePool + 1] = v end
   self.used = {}
   self.pop:clear()
+end
+-- ends the song without a result and without a record: back to the start screen
+function G:Stop()
+  if not self:IsLive() then return end
+  self.s = nil
+  self:clearBoard()
+  self:refreshSide()
+end
+function G:play()
+  if self.keysPanel:IsShown() then self:closeKeys() end
+  self.s = T.newSong(self.speedIndex)
+  self:clearBoard()
   self.message = nil
   A.sound('open')
   self:refreshSide()
@@ -502,9 +536,9 @@ end
 A.RegisterGame({
   key = 'taptap', name = 'Tap Tap DPS', order = 7, ready = true, icon = A.SPELLS.rainOfFire.id,
   tagline = 'Your rotation is the song chart. Hit every note.',
-  bestLine = function() local b = A.db('taptap').best; local v = b and (b[3] or b[2] or b[1]); return v and ('Best: ' .. K.num(v) .. ' DPS') or 'Play' end,
+  bestLine = function() return T.bestLine(A.db('taptap').best, T.SPEEDS) end,
   help = {
-    '|cffffd040Hit the notes as they reach the rings.|r Keys D F J K (or 1 2 3 4), or click / tap the lane. Space is Life Tap. Change keys (under the side panel) lets you pick your own.',
+    '|cffffd040Hit the notes as they reach the rings.|r Keys D F J K (or 1 2 3 4), or click / tap the lane. Space is Life Tap. Change keys (under the side panel) lets you pick your own (not Ctrl or Alt).',
     ' ',
     'The chart is a real rotation: a ' .. T.FIGHT .. ' s fight of the Forever Warlock Sim\'s standard character - Bane of Agony, Corruption and Immolate kept up, Shadow Bolt in between, Life Tap when mana runs low - with the real cast times and durations, played 2, 3 or 4 times faster.',
     ' ',

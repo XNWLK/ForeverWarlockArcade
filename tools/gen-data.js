@@ -56,7 +56,8 @@ const nodes = {};
 }
 
 // ---- what the games use ----
-const SPELL_FIELDS = ['id', 'name', 'school', 'tree', 'kind', 'base', 'coef', 'tickBase', 'tickCoef', 'tickEvery', 'duration', 'cast', 'cost', 'cd'];
+// (a field the sim has and this list has not: tools/check-data.js fails until it is used here or explained there)
+const SPELL_FIELDS = ['id', 'name', 'school', 'tree', 'kind', 'base', 'coef', 'tickBase', 'tickCoef', 'tickEvery', 'duration', 'ramp', 'cast', 'cost', 'cd'];
 const spells = {};
 Object.keys(WL.SPELLS).forEach(k => {
   const s = WL.SPELLS[k], o = {};
@@ -71,6 +72,10 @@ WL.TALENTS.forEach(t => {
   talents[t.key] = { name: t.name, tree: t.tree, ranks: t.ranks, row: t.row, col: t.col, req: t.req, spell: n ? n.ranks[t.ranks - 1] || n.ranks[0] : undefined,
     text: texts ? texts[texts.length - 1] : undefined, v: t.v };
 });
+{
+  const bare = Object.keys(talents).filter(k => !talents[k].spell);
+  if (bare.length) throw new Error('talents without a spell id (they would show a "?"): ' + bare.join(', '));
+}
 // the sim's standard character with no talents, no pet: the base numbers of the games
 const cfg = JSON.parse(JSON.stringify(WL.DEFAULT_CONFIG));
 const blank = { key: 'blank', talents: {}, pet: 'none', rotation: [] };
@@ -83,12 +88,17 @@ const character = { gear: cfg.gear.name, sp: st.sp, critPct: Math.round(st.critP
   gcd: cfg.combat.gcd, tapMana: Math.round(WL.SPELLS.lifeTap.manaBase + st.spi), tapHealth: Math.round(WL.SPELLS.lifeTap.healthCost + st.spi) };   // sim round 368: Life Tap costs healthCost + Spirit health
 // the spells as the standard character casts them (the sim's spell table: cast time, cost, damage per tick)
 const castTable = {};
-['shadowBolt', 'corruption', 'baneOfAgony', 'immolate', 'incinerate', 'searingPain', 'conflagrate', 'shadowburn', 'drainLife', 'deathCoil'].forEach(k => {
+['shadowBolt', 'corruption', 'baneOfAgony', 'immolate', 'searingPain', 'drainLife', 'deathCoil'].forEach(k => {   // (no talent spells: this character has none)
   const x = table[k], s = WL.SPELLS[k];
-  if (!x) return;
+  if (!x) throw new Error(k + ' is not in the sim\'s spell table of a character without talents');
   const o = { cast: x.cast, cost: Math.round(x.cost) };
   if (x.directDmg) o.direct = Math.round(x.directDmg);
   if (x.tickDmg) { o.tick = Math.round(x.tickDmg * 10) / 10; o.ticks = x.ticks; o.every = s.tickEvery; o.duration = s.duration; }
+  if (s.ramp) {   // each tick's share of `tick`: Bane of Agony starts slow and builds up; over the full duration it is the same damage
+    const sum = s.ramp.reduce((a, b) => a + b, 0);
+    if (s.ramp.length !== x.ticks || Math.abs(sum - x.ticks) > 1e-9) throw new Error(k + ': its ramp ' + s.ramp + ' does not add up to ' + x.ticks + ' ticks');
+    o.ramp = s.ramp;
+  }
   if (s.cd) o.cd = s.cd;
   castTable[k] = o;
 });
@@ -112,24 +122,36 @@ let hl = null;
   vm.runInContext(fs.readFileSync(path.join(COPY, 'data', 'default-results.js'), 'utf8'), ctx);
   const D = ctx.WL.DEFAULT_RESULTS, builds = JSON.parse(D.builds), settings = JSON.parse(D.settings);
   const RACE = { human: 'Human', gnome: 'Gnome', orc: 'Orc', undead: 'Undead', troll: 'Troll', none: 'no racial' };
-  const PET_SPELL = { 'pet:melee': 'Pet melee', 'pet:lashOfPain': 'Lash of Pain', 'pet:firebolt': 'Firebolt' };
-  const mainSpell = b => /wrack/i.test(b.key) ? 'wrack' : /incin/.test(b.key) ? 'incinerate' : /fire/.test(b.key) ? 'immolate' : 'shadowBolt';
+  // damage that is none of WL.SPELLS: its name, and its icon (a spell id; without one the games show the demon)
+  const OTHER = { 'pet:melee': { name: 'Pet melee' }, 'pet:lashOfPain': { name: 'Lash of Pain' }, 'pet:firebolt': { name: 'Firebolt' },
+    'pet:brand': { name: 'Demonic Brand', icon: talents.demonicBrand.spell } };
+  const LEFT_OUT = /^trinket:/;   // whatever trinkets the gear of the day has, a fraction of a percent each: no questions about them
+  const left = [], unnamed = [];
+  const mainSpell = b => {
+    const k = /wrack/i.test(b.key) ? 'wrack' : /incin/.test(b.key) ? 'incinerate' : /fire/.test(b.key) ? 'immolate' : /_sb/.test(b.key) ? 'shadowBolt' : null;
+    if (!k) throw new Error('build ' + b.key + ': which spell is its icon? Add it to mainSpell');
+    return k;
+  };
   hl = { generated: D.generated, fight: settings.fight.duration + ' s fight, 1 target', gear: settings.gear ? settings.gear.name : settings.gm === 'p1Bis' ? 'Phase 1 best-in-slot gear' : settings.gm === 'maxBis' ? 'Phase 1 best pre-raid gear' : settings.gm === 'preBis' ? 'Phase 1 pre-raid gear' : String(settings.gm), builds: {}, dps: [], spells: [], weights: {} };
   builds.forEach(b => { hl.builds[b.key] = { name: b.short, pet: b.pet, icon: mainSpell(b) }; });
   D.results.forEach((r, i) => {
     const key = D.keys[i];
     hl.dps.push({ build: key, race: RACE[r.race] || r.race, dps: Math.round(r.dps * 10) / 10 });
     if (r.race !== 'human') return;
+    const all = Object.keys(r.bySpell).reduce((a, s) => a + r.bySpell[s].dmg, 0);
     Object.keys(r.bySpell).forEach(s => {
-      const x = r.bySpell[s];
-      const name = WL.SPELLS[s] ? WL.SPELLS[s].name : PET_SPELL[s];
-      if (!name || x.dmg < 500) return;
-      hl.spells.push({ build: key, spell: s, name, dmg: Math.round(x.dmg), casts: Math.round(x.casts * 10) / 10 });
+      const x = r.bySpell[s], o = WL.SPELLS[s] || OTHER[s], share = 100 * x.dmg / all;
+      if (!o) { if (x.dmg > 0) (LEFT_OUT.test(s) || share < 1 ? left : unnamed).push(s + ' ' + share.toFixed(2) + '% of ' + key); return; }
+      if (x.dmg < 500) return;
+      hl.spells.push({ build: key, spell: s, name: o.name, icon: OTHER[s] && OTHER[s].icon, dmg: Math.round(x.dmg), casts: Math.round(x.casts * 10) / 10 });
     });
   });
+  if (left.length) console.log('damage left out of the breakdowns: ' + left.join(', '));
+  if (unnamed.length) throw new Error('DAMAGE WITHOUT A NAME, nothing written (add it to OTHER): ' + unnamed.join(', '));
   Object.keys(D.weights).forEach(k => { const w = D.weights[k].w; hl.weights[k] = { sp: w.sp, hitPct: w.hitPct, critPct: w.critPct, hastePct: w.hastePct }; });
 }
 
+if (!(WL.SPELLS.curseOfElements.dmgTakenPct > 0)) throw new Error('Curse of the Elements has no dmgTakenPct any more');
 const out = [];
 out.push('-- GENERATED by tools/gen-data.js from the DPS sim\'s committed data files. Do not edit: run the script again.');
 out.push('local ADDON, A = ...');
@@ -141,6 +163,7 @@ out.push('A.PETS = ' + lua(PETS));
 out.push('A.CONSUMABLES = ' + lua(consumables));
 out.push('A.CHARACTER = ' + lua(character));
 out.push('A.CAST = ' + lua(castTable));
+out.push('A.CURSE_ELEMENTS_PCT = ' + lua(WL.SPELLS.curseOfElements.dmgTakenPct));   // magic damage taken with Curse of the Elements up, +percent
 out.push('A.RESULTS = ' + lua(hl));
 out.push('');
 fs.writeFileSync(path.join(ROOT, 'WarlockArcade', 'Data.lua'), out.join('\n'));
@@ -157,6 +180,12 @@ add(17941, 'shadowTrance');   // the Shadow Trance proc (Nightfall)
 // Improved Health Funnel talent (spell_shadow_lifedrain, in the sim's raw Wowhead file for both)
 if (WL.SPELLS.healthFunnel && !icons['spell:' + WL.SPELLS.healthFunnel.id]) add(WL.SPELLS.healthFunnel.id, 'talent_improvedHealthFunnel');
 USE.forEach(k => { const c = consumables[k], pic = WL.ICONS['consumable_' + k]; if (pic) icons[c.spell ? 'spell:' + c.spell : 'item:' + c.item] = pic; });
+{
+  const need = Object.keys(spells).map(k => [k, 'spell:' + spells[k].id]).concat(Object.keys(talents).map(k => [k, 'spell:' + talents[k].spell]),
+    Object.keys(PETS).map(k => [k, 'spell:' + PETS[k].spell]), USE.map(k => [k, consumables[k].spell ? 'spell:' + consumables[k].spell : 'item:' + consumables[k].item]));
+  const none = need.filter(n => !icons[n[1]]);
+  if (none.length) console.log('WARNING: no picture on the web page ("?" instead): ' + none.map(n => n.join(' ')).join(', '));
+}
 icons.unknown = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" fill="#2a2333"/><text x="18" y="26" font-size="22" text-anchor="middle" fill="#a89cc0" font-family="serif">?</text></svg>');
 fs.writeFileSync(path.join(ROOT, 'web', 'icons.js'),
   '// GENERATED by tools/gen-data.js: Wowhead icons (wow.zamimg.com) from the DPS sim\'s data/icons.js, by spell id. Do not edit.\n' +

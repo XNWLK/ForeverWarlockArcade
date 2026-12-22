@@ -1,9 +1,12 @@
 // Walks through every screen of the arcade (picker, each phase of Shard & Mult, the panels) and reports text that
 // does not fit its box and anything drawn outside the window. Text is measured roughly (tools/host.js), a bit wider
 // than the web page's font, about as wide as the game's Friz Quadrata.
+// Then the top bar with every button beside every game's name, and the whole page on phones, a tablet and a big screen.
 //   node tools/check-layout.js
-const { boot } = require('./host.js');
-const host = boot();
+const fs = require('fs'), path = require('path');
+const { boot, ROOT } = require('./host.js');
+const PAGE = { canFull: true };   // a browser that can do full screen has the most buttons in the bar
+let host = boot({ page: PAGE });
 const problems = new Set(), seen = new Set();
 const report = (screen, what) => { if (!seen.has(what)) { seen.add(what); problems.add(screen + ': ' + what); } };
 function inside(r, w) { return r.l >= w.l - 1 && r.b >= w.b - 1 && r.l + r.w <= w.l + w.w + 1 && r.b + r.h <= w.b + w.h + 1; }
@@ -200,6 +203,83 @@ host.run('local g = __ADDON_NS.games.gate.obj; g.sel = nil; g:refresh()'); host.
 host.run('__ADDON_NS.games.merge.obj:newGame(); __ADDON_NS.open(nil); __ADDON_NS.turnPage(1)'); host.advance(0.5); check('picker, page 2');
 host.run('__ADDON_NS.turnPage(-1)');
 host.run('__ADDON_NS.games.merge.obj:newGame(); __ADDON_NS.open(nil)'); host.advance(0.3); check('picker, all games');
+
+// ---- the top bar: "Stop" and "Full screen" beside the longest name ----
+const BAR = `function LIVEGAME(key)
+  local A = __ADDON_NS
+  A.open(key)
+  A.current.obj.IsLive, A.current.obj.Stop = function() return true end, function() end
+end
+function ARCADE_WIN() return WarlockArcadeFrame.__id end
+function BARID(n) local o = WarlockArcadeFrame[n]; return o and o.__id or 0 end
+function KEYS() local t = {}; for i, d in ipairs(__ADDON_NS.order) do t[i] = d.key end; return table.concat(t, ' ') end`;
+function checkBar(screen) {
+  host.layout();
+  const at = n => host.node(host.call('BARID', n)), title = textBox(at('title'));
+  const shown = ['back', 'stop', 'full', 'sound', 'help', 'close'].map(n => [n, at(n)]).filter(([, n]) => n && n.vis);
+  for (const [name, n] of shown) {
+    const c = clipped(title, n.rect);
+    if (c.w > 0 && c.h > 0) report(screen, 'the title runs into the button "' + name + '"');
+    shown.forEach(([other, o]) => { const d = clipped(n.rect, o.rect); if (o !== n && d.w > 0 && d.h > 0) report(screen, 'button "' + name + '" over "' + other + '"'); });
+  }
+  if (!shown.some(([n]) => n === 'stop')) report(screen, 'no "Stop" in a running round');
+}
+const web = host, game = boot({ web: false });
+game.run('WarlockArcadeFrame:Show()');
+for (const h of [web, game]) {
+  host = h; host.run(BAR);
+  const real = host.o.measure;
+  host.o.measure = (t, f, w) => { const m = real(t, f, w / 1.2); return Object.assign({}, m, { w: m.w * 1.2 }); };   // letters a fifth wider
+  for (const n of host.nodes.values()) n.mkey = null;
+  for (const key of host.call('KEYS').split(' ')) { host.call('LIVEGAME', key); host.advance(0.1); checkBar((h === web ? 'web' : 'game') + ', bar of ' + key); }
+  // the rules of every game, opened on its start screen: above the button, inside the window, not tiny
+  host.run('function HELP(key) __ADDON_NS.open(nil); __ADDON_NS.open(key); if __ADDON_NS.current.def.help then __ADDON_NS.toggleHelp() end end\nfunction HELPID(n) local o = WarlockArcadeFrame.helpPanel; if n ~= "" then o = o[n] end; return o.__id end');
+  for (const wide of [true, false]) {
+    if (!wide) { host.o.measure = real; for (const n of host.nodes.values()) n.mkey = null; }
+    for (const key of host.call('KEYS').split(' ')) {
+      host.call('HELP', key); host.advance(0.3); host.layout();
+      const at = n => host.node(host.call('HELPID', n)), name = (h === web ? 'web' : 'game') + ', rules of ' + key + (wide ? ', wide font' : ''), body = at('body');
+      if (!at('').vis) { report(name, 'there are none'); continue; }
+      const t = textBox(body), b = at('ok').rect;
+      if (t.b < b.b + b.h + 4) report(name, 'the text runs into the button by ' + Math.round(b.b + b.h - t.b));
+      if (!inside(at('').rect, host.node(host.call('ARCADE_WIN')).rect)) report(name, 'the panel is larger than the window');
+      if (body.font.size < 11) report(name, 'letters of ' + body.font.size);
+    }
+  }
+  host.run('__ADDON_NS.open(nil)');
+  host.run('local g = __ADDON_NS.games.taptap.obj; g.IsLive = function() return true end; __ADDON_NS.open("taptap"); __ADDON_NS.toggleHelp(); __ADDON_NS.toggleHelp()');
+  host.advance(0.3); check('paused, with Stop');
+  if (h === game && host.errors.length) web.errors.push(...host.errors);
+}
+host = web;
+
+// ---- the page at the sizes of real screens: what is left of it for the arcade (index.html), the window in there ----
+const css = /<style>([\s\S]*?)<\/style>\s*<\/head>/.exec(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'))[1].replace(/\/\*[\s\S]*?\*\//g, '');
+const media = [...css.matchAll(/@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*)/g)].map(m => [m[1].trim(), m[2]]);
+const holds = (query, v) => query.split(' and ').every(c => {
+  const [, what, value] = /\(([\w-]+): *([\w-]+)\)/.exec(c);
+  if (what === 'max-height') return v.h <= parseInt(value); if (what === 'max-width') return v.w <= parseInt(value);
+  if (what === 'orientation') return (v.h >= v.w) === (value === 'portrait'); if (what === 'pointer') return value === (v.touch ? 'coarse' : 'fine');
+  return false;
+});
+const FOOTER = 28, HINT = 70;   // px; the hint is at the top, two lines on a narrow phone
+if (!/footer \{ flex: none; height: 28px/.test(css)) report('page', 'the footer has another height now');
+for (const [w, h, touch] of [[844, 390, true], [390, 844, true], [667, 375, true], [1024, 768, true], [1920, 1080, false]]) {
+  const rules = media.filter(([q]) => holds(q, { w, h, touch })).map(m => m[1]).join(' '), name = 'page ' + w + 'x' + h;
+  const stage = h - (/footer \{ display: none/.test(rules) ? 0 : FOOTER), k = stage / 768, hint = /#turn \{ display: flex/.test(rules);
+  host.resize(w / k, 768); host.run('__ADDON_NS.open(nil)'); host.advance(1); check(name + ', picker');
+  const r = host.node(host.call('ARCADE_WIN')).rect, px = { l: r.l * k, top: stage - (r.b + r.h) * k, w: r.w * k, h: r.h * k };
+  const want = Math.min(w / 960, stage / 640);
+  if (Math.abs(px.w - 960 * want) > 1 || Math.abs(px.h - 640 * want) > 1) report(name, 'the window is ' + Math.round(px.w) + 'x' + Math.round(px.h) + ', could be ' + Math.round(960 * want) + 'x' + Math.round(640 * want));
+  if (Math.abs(px.l - (w - px.w) / 2) > 1 || Math.abs(px.top - (stage - px.h) / 2) > 1) report(name, 'the window is not in the middle');
+  if (h < 450 && stage !== h) report(name, 'the footer takes room from the arcade');
+  if (h >= 450 && stage === h) report(name, 'the footer is gone');
+  if (hint !== (touch && h > w)) report(name, hint ? 'asks to turn a screen that is not held upright' : 'no hint to turn the phone');
+  if (hint && px.top < HINT) report(name, 'the hint covers the window');
+  if (touch && h < 450 && px.h / h < 0.99) report(name, 'the window is not as high as the phone');
+  host.run('__ADDON_NS.open("juggler")'); host.advance(0.3); check(name + ', juggler');
+  console.log('  ' + name + ': window ' + Math.round(px.w) + 'x' + Math.round(px.h) + (hint ? ', hint' : '') + (stage === h ? ', no footer' : ''));
+}
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (problems.size) { console.log('CHECK (' + problems.size + '):\n  ' + [...problems].join('\n  ')); process.exit(1); }
 console.log('OK: every screen fits');

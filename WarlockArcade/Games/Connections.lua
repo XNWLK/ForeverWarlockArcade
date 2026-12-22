@@ -37,7 +37,12 @@ end
 local function sp(it) return it.spell and A.SPELLS[it.spell] end
 local function tal(it) return it.talent and A.TALENTS[it.talent] end
 local MANA = { lifeTap = true, improvedLifeTap = true, demonicRune = true, majorManaPotion = true }
--- the groups: id, what the group is called, difficulty 1-4, which things belong
+-- near misses: things that do not belong to a group but that a player could fairly put there
+local CHANNEL = function(it) local s = sp(it); return s and s.kind == 'channel' end                    -- they tick too
+local NEAR_MANA = { soulHarvesting = true, demonicEnergies = true, felVitality = true, demonicSacrifice = true }   -- their texts give mana in some way
+local NEAR_COOLDOWN = { amplifyCurse = true, felDomination = true, demonicRune = true, majorManaPotion = true }    -- used now and then, but no spells of the list
+-- the groups: id, what the group is called, difficulty 1-4, which things belong, and (optional) the near misses, which
+-- never lie on a board with that group
 R.CATS = {
   { 'affTal', 'Affliction talents', 1, function(it) local t = tal(it); return t and t.tree == 'affliction' end },
   { 'demoTal', 'Demonology talents', 1, function(it) local t = tal(it); return t and t.tree == 'demonology' end },
@@ -45,16 +50,18 @@ R.CATS = {
   { 'demons', 'Demons you can summon', 1, function(it) return it.pet ~= nil end },
   { 'cons', 'Raid consumables', 1, function(it) return it.cons ~= nil end },
   { 'fire', 'Fire spells', 1, function(it) local s = sp(it); return s and s.school == 'fire' end },
-  { 'dots', 'Spells that tick on the target', 2, function(it) local s = sp(it); return s and (s.kind == 'dot' or s.kind == 'hybrid') end },
+  { 'dots', 'Damage over time, not channelled', 2, function(it) local s = sp(it); return s and (s.kind == 'dot' or s.kind == 'hybrid') end, CHANNEL },
   { 'channel', 'Channelled spells', 2, function(it) local s = sp(it); return s and s.kind == 'channel' end },
-  { 'mana', 'They give you mana', 2, function(it) return MANA[it.spell or ''] or MANA[it.talent or ''] or MANA[it.cons or ''] or false end },
+  { 'mana', 'They give you mana', 2, function(it) return MANA[it.spell or ''] or MANA[it.talent or ''] or MANA[it.cons or ''] or false end,
+    function(it) return NEAR_MANA[it.talent or ''] or false end },
   { 'improved', 'Called "Improved ..."', 2, function(it) return it.name:find('^Improved ') ~= nil end },
   { 'demonic', 'Called "Demonic ..."', 2, function(it) return it.name:find('^Demonic ') ~= nil end },
-  { 'cooldown', 'Spells with a cooldown', 3, function(it) local s = sp(it); return s and (s.cd or 0) > 0 end },
+  { 'cooldown', 'Spells with a cooldown', 3, function(it) local s = sp(it); return s and (s.cd or 0) > 0 end,
+    function(it) return NEAR_COOLDOWN[it.talent or ''] or NEAR_COOLDOWN[it.cons or ''] or false end },
   { 'rank5', 'Talents with 5 ranks', 3, function(it) local t = tal(it); return t and t.ranks == 5 end },
   { 'rank1', 'Talents with a single rank', 3, function(it) local t = tal(it); return t and t.ranks == 1 end },
-  { 'tier1', 'First-row talents', 3, function(it) local t = tal(it); return t and t.row == 0 end },
-  { 'deep', 'The last two rows of a tree', 3, function(it) local t = tal(it); return t and t.row >= 5 end },
+  { 'tier1', 'Tier 1 talents', 3, function(it) local t = tal(it); return t and t.row == 0 end },
+  { 'deep', 'Talents of the last two tiers', 3, function(it) local t = tal(it); return t and t.row >= 5 end },
   { 'needs', 'Talents that need another talent first', 4, function(it) local t = tal(it); return t and t.req ~= nil end },
   { 'soul', '"Soul" in the name', 4, function(it) return it.name:find('Soul') ~= nil end },
   { 'fel', '"Fel" in the name', 4, function(it) return it.name:find('Fel') ~= nil end },
@@ -65,7 +72,10 @@ R.CATS = {
 
 local rng = A.Kit.rng
 
--- a puzzle from a seed: four groups (one of each difficulty when it can), four things each that fit no other group
+-- does a thing belong to a group, or could a player think so?
+function R.fits(c, it) return c[4](it) or c[5] and c[5](it) or false end
+-- a puzzle from a seed: four groups (one of each difficulty when it can), four things each that fit no other group, not
+-- even nearly
 function R.newPuzzle(seed)
   local items = R.items()
   local rand = rng(seed)
@@ -87,7 +97,7 @@ function R.newPuzzle(seed)
         for _, it in ipairs(items) do
           if c[4](it) then
             local other = false
-            for j, o in ipairs(cats) do if j ~= i and o[4](it) then other = true; break end end
+            for j, o in ipairs(cats) do if j ~= i and R.fits(o, it) then other = true; break end end
             if not other then cand[#cand + 1] = it.name end
           end
         end
@@ -178,7 +188,7 @@ function G:build()
     b:SetFrameLevel(f:GetFrameLevel() + 8)
     b.label = K.text(b, 15, { 0.06, 0.04, 0.08 }, 'CENTER', K.FONT); b.label:SetPoint('TOP', 0, -16)
     b.names = K.text(b, 12, { 0.1, 0.07, 0.12 }, 'CENTER'); b.names:SetPoint('TOPLEFT', 16, -40); b.names:SetPoint('TOPRIGHT', -16, -40); b.names:SetWordWrap(true)
-    b.level = K.text(b, 10, { 0.1, 0.07, 0.12, 0.7 }, 'RIGHT'); b.level:SetPoint('TOPRIGHT', -12, -10)
+    b.level = K.text(b, 11, { 0.1, 0.07, 0.12, 0.7 }, 'RIGHT'); b.level:SetPoint('TOPRIGHT', -12, -10)
     b:Hide()
     self.bars[i] = b
   end

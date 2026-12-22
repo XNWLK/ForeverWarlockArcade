@@ -1,7 +1,8 @@
 // Flappy Imp: a bot flies through the gaps (flaps whenever it sinks below the middle of the next gap) and must pass
 // many pillars; a player who never flaps falls into the lava; the same seed and flaps give the same flight (fixed
 // step); scores, soul shards and the best are kept; no Lua errors. Flaps go through the game's own key handler.
-// Also: Space (or a click) mashed at the crash does not wipe the result; pillars are drawn with frames used again; IsLive.
+// Also: Space (or a click) mashed at the crash does not wipe the result; pillars are drawn with frames used again; IsLive;
+// with no flight on only Enter and Space are used; the bests are kept while the flight goes on.
 //   node tools/check-flappy.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -87,7 +88,7 @@ host.run(`
 function MASH(key)
   local g = __ADDON_NS.games.flappy.obj
   local out = {}
-  for _, k in ipairs({ 'SPACE', 'UP', 'W' }) do
+  for _, k in ipairs({ 'SPACE' }) do
     DIE(g)
     local s = g.s
     local held = 0
@@ -124,6 +125,66 @@ const made = [];
 for (let i = 1; i <= 7 && !host.errors.length; i++) { host.call('FPLAY', true, 20, i); made.push(host.nodes.size); }
 console.log('objects after each flight: ' + made.join(' '));
 if (made[6] - made[3] > 15) fail += 'the number of objects keeps growing: ' + made.join(' ') + '\n';
+host.run(`
+-- with no round on, the walking keys go on to the game and start nothing
+function KEYS()
+  local g = __ADDON_NS.games.flappy.obj
+  local function dead(when)
+    local s = g.s
+    for _, k in ipairs({ 'UP', 'W', 'A', 'S', 'D', 'DOWN' }) do
+      if g:OnKey(k) then return k .. ' is taken ' .. when end
+      if g.OnKeyUp then g:OnKeyUp(k) end
+      if g.s ~= s or g:IsLive() then return k .. ' starts a round ' .. when end
+    end
+  end
+  for _, k in ipairs({ 'SPACE', 'ENTER' }) do
+    g:play(true)
+    local r = dead('before the start')
+    if r then return r end
+    if not g:OnKey(k) or not g:IsLive() then return k .. ' does not start' end
+    if not g:OnKey('W') then return 'W is not used in a round' end
+    if g.OnKeyUp then g:OnKeyUp('W') end
+    DIE(g)
+    r = dead('right after the end')
+    if r then return r end
+    for i = 1, 20 do g:OnUpdate(0.05) end
+    r = dead('after the end')
+    if r then return r end
+  end
+  return 'ok'
+end
+
+function BEST()
+  local g = __ADDON_NS.games.flappy.obj
+  local F = __ADDON_NS.FlappyRules
+  g.db.best, g.db.bestShards = nil, nil; g:play(true); g.s = F.new(2)
+  local s = g.s
+  g:OnKey('SPACE')
+  local n = 0
+  while s.score < 12 and not s.done and n < 5000 do
+    n = n + 1
+    for _, p in ipairs(s.pillars) do if p.x + F.PW > F.X - F.R then s.y, s.vy = p.mid, 0; break end end
+    g:OnUpdate(1 / 60)
+    if (g.db.best or 0) ~= s.score or (g.db.bestShards or 0) ~= s.shards then return s.score .. ' pillars and ' .. s.shards .. ' shards, kept: ' .. tostring(g.db.best) .. ' and ' .. tostring(g.db.bestShards) end
+  end
+  if s.shards == 0 or s.done then return 'the test flight went wrong' end
+  s.y, s.vy = F.LAVA + F.R, -500; g:OnUpdate(0.05)
+  if not s.done or g.idle2:GetText() ~= 'New best!' then return 'no "New best!" at the end: ' .. g.idle2:GetText() end
+  g.db.best = 50; DIE(g)
+  return (g.db.best == 50 and g.idle2:GetText() == 'Best: 50') and 'ok' or 'a worse flight: ' .. g.idle2:GetText()
+end
+`, '=fround');
+{ const r = String(host.call('KEYS')); console.log('keys with no flight on: ' + r); if (r !== 'ok') fail += 'keys with no flight on: ' + r + '\n'; }
+{ const r = String(host.call('BEST')); console.log('bests kept as it goes: ' + r); if (r !== 'ok') fail += 'bests kept as it goes: ' + r + '\n'; }
+host.run(`
+function ONE()
+  local db, def = __ADDON_NS.db('flappy'), __ADDON_NS.games.flappy
+  local keep = db.best
+  db.best = 1; local a = def.bestLine(); db.best = 2; local b = def.bestLine(); db.best = keep
+  return (a == 'Best: 1 pillar' and b == 'Best: 2 pillars') and 'ok' or a .. ', ' .. b
+end
+`, '=texts');
+{ const r = String(host.call('ONE')); console.log('one pillar, two pillars: ' + r); if (r !== 'ok') fail += 'one pillar, two pillars: ' + r + '\n'; }
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

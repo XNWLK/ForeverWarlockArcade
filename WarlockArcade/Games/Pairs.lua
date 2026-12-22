@@ -85,14 +85,14 @@ function G:build()
   self.bestT = stat(-172, 'Best at this size (turns / time)', 15, C.dim)
   self.sizeBtns = {}
   for i, z in ipairs(P.SIZES) do
-    local b = K.button(side, 84, 28, z.name, function() self.size = i; self.db.size = i; self:newGame() end, 'normal', 12)
+    local b = K.button(side, 84, 28, z.name, function() self:ask(i) end, 'normal', 12)
     b:SetPoint('TOPLEFT', 14 + (i - 1) * 90, -226)
     self.sizeBtns[i] = b
   end
   local note = K.text(side, 11, C.dim, 'LEFT'); note:SetPoint('TOPLEFT', 14, -270); note:SetPoint('TOPRIGHT', -12, -270); note:SetWordWrap(true); note:SetSpacing(2)
   note:SetText('Turn two pages. The same icon twice stays open; else they turn back. Find every pair in as few turns as you can.')
   self.msg = K.text(side, 15, C.gold, 'CENTER'); self.msg:SetPoint('BOTTOM', 0, 72)
-  self.newBtn = K.button(side, 262, 40, 'New game', function() self:newGame() end, 'orange', 15)
+  self.newBtn = K.button(side, 262, 40, 'New game', function() self:ask('new') end, 'orange', 15)
   self.newBtn:SetPoint('BOTTOMLEFT', 14, 14)
 end
 
@@ -110,7 +110,28 @@ function G:cardView(i)
   end
   return v
 end
+-- a new board (which = 'new') or another size (which = its number): while one is being played it takes a second click or
+-- press within 3 seconds
+function G:ask(which)
+  local s = self.s
+  if s and s.started and not s.done and self.sure ~= which then self:arm(which); return end
+  if which ~= 'new' then self.size = which; self.db.size = which end
+  self:newGame()
+end
+function G:arm(which)
+  self.sure, self.sureLeft = which, 3
+  self:paintButtons()
+end
+function G:paintButtons()
+  self.newBtn:SetLabel(self.sure == 'new' and 'Sure?' or 'New game')
+  self.newBtn:SetStyle(self.sure == 'new' and 'red' or 'orange')
+  for i, b in ipairs(self.sizeBtns) do
+    b:SetLabel(self.sure == i and 'Sure?' or P.SIZES[i].name)
+    b:SetStyle(self.sure == i and 'red' or i == self.size and 'gold' or 'normal')
+  end
+end
 function G:newGame()
+  self:arm(nil)
   local z = P.SIZES[self.size]
   -- a new board: cards still turning from the last one stop where they are
   for _, v in ipairs(self.views) do K.tweens[v] = nil; v.turned = nil end
@@ -137,7 +158,7 @@ function G:newGame()
   self:refresh()
 end
 function G:Show() self.f:Show(); if not self.s then self:newGame() else self:refresh() end end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.nDown = nil; self:arm(nil) end
 
 function G:paint(v, up, found)
   local card = self.s.cards[v.i]
@@ -156,6 +177,7 @@ end
 function G:turn(v, up, found)
   local cs = self.cs
   v.shownUp = up
+  v.turned = nil     -- a new turn can start before the last one is over: its face changes again
   K.tween(v, 0.2, function(_, raw)
     local w = raw < 0.5 and (1 - raw * 2) or (raw - 0.5) * 2
     if raw >= 0.5 and not v.turned then v.turned = true; self:paint(v, up, found) end
@@ -195,12 +217,13 @@ function G:refresh()
   self.timeT:SetText(K.dec(s.t, 1) .. ' s')
   local b = self.db.best and self.db.best[self.size]
   self.bestT:SetText(b and (b.turns .. ' turns / ' .. K.dec(b.t, 1) .. ' s') or '-')
-  for i, btn in ipairs(self.sizeBtns) do btn:SetStyle(i == self.size and 'gold' or 'normal') end
+  self:paintButtons()
 end
 
 function G:OnUpdate(dt)
   local s = self.s
   if not s then return end
+  if self.sure then self.sureLeft = self.sureLeft - dt; if self.sureLeft <= 0 then self.nDown = nil; self:arm(nil) end end
   if s.started and not s.done then
     s.t = s.t + dt
     self.tick = (self.tick or 0) + dt
@@ -220,9 +243,15 @@ function G:OnUpdate(dt)
   end
 end
 function G:OnKey(key)
-  if key == 'N' then self:newGame(); return true end
+  if key == 'N' then if not self.nDown then self.nDown = true; self:ask('new') end; return true end
   return false
 end
+-- a held N counts once
+function G:OnKeyUp(key) if key == 'N' then self.nDown = nil end end
+function G:OnPause() self.nDown = nil end
+-- while a board is being played the clock counts: a pause stops it and covers the board, or it could be read for free
+function G:IsLive() local s = self.s; return s ~= nil and s.started and not s.done end
+G.pauseHides = true
 
 A.RegisterGame({
   key = 'pairs', name = 'Grimoire Pairs', order = 21, ready = true, kind = 'puzzle', icon = A.SPELLS.baneOfHavoc.id,
@@ -231,7 +260,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Find every pair.|r Click a page to turn it, then another. The same icon twice stays open; two different ones turn back.',
     ' ',
-    'Find them all in as few turns as you can. Three sizes - 8, 12 and 18 pairs; the fewest turns and the best time of each are kept. N starts a new game.',
+    'Find them all in as few turns as you can. Three sizes - 8, 12 and 18 pairs. Your best game of each size is kept: fewest turns first, then time. N starts a new game (twice while you are playing one).',
   },
   create = function(parent) return G.create(parent) end,
 })

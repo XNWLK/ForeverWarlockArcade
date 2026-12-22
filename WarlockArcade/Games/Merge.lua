@@ -163,7 +163,7 @@ function G:build()
     local b = K.button(side, 56, 40, a[1] == 'UP' and 'Up' or a[1] == 'DOWN' and 'Down' or a[1] == 'LEFT' and 'Left' or 'Right', function() self:move(a[1]) end, 'normal', 12)
     b:SetPoint('BOTTOM', side, 'BOTTOM', a[2] * 62, 66 + a[3] * 46)
   end
-  self.newBtn = K.button(side, 140, 32, 'New game', function() self:newGame() end, 'ghost', 12)
+  self.newBtn = K.button(side, 140, 32, 'New game', function() self:askNew() end, 'ghost', 12)
   self.newBtn:SetPoint('BOTTOM', 0, 16)
   self.msg = K.text(f, 16, C.gold, 'CENTER'); self.msg:SetPoint('TOP', board, 'BOTTOM', 0, -14)
   local o = K.box(f, 420, 220, { 0.07, 0.05, 0.1, 0.97 }, C.gold, 2)
@@ -205,7 +205,19 @@ function G:draw()
   self.topT:SetText(M.TIERS[s.best].name)
 end
 
+-- while a game is on, New game asks first
+function G:askNew()
+  local s = self.s
+  if not self.sure and s and s.moves > 0 and not s.over then self:arm(3) else self:newGame() end
+end
+-- the button waits `secs` seconds for the second click (nil: back to normal)
+function G:arm(secs)
+  self.sure = secs
+  self.newBtn:SetLabel(secs and 'Sure?' or 'New game')
+  self.newBtn:SetStyle(secs and 'red' or 'ghost')
+end
 function G:newGame()
+  self:arm(nil)
   self.s = M.new()
   self.overlay:Hide()
   self.msg:SetText('Arrow keys, W A S D, swipe, or the buttons')
@@ -213,10 +225,14 @@ function G:newGame()
 end
 function G:Show()
   self.f:Show()
-  if not self.s then self.s = self.db.game; if self.s then self.msg:SetText('') end end
+  if not self.s then
+    self.s = self.db.game
+    if self.s and (self.s.over or not M.canMove(self.s)) then self.s, self.db.game = nil, nil end     -- a full board without a move, kept by v0.2.37
+    if self.s then self.msg:SetText('') end
+  end
   if not self.s then self:newGame() else self:draw() end
 end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:arm(nil) end
 
 function G:move(dir)
   local s = self.s
@@ -225,7 +241,7 @@ function G:move(dir)
     A.sound('card')
     self.msg:SetText('')
     if s.score > (self.db.best or 0) then self.db.best = s.score end
-    self.db.game = s
+    self.db.game = not s.over and s or nil
     self:draw()
     if s.justWon and not s.keepGoing then
       s.justWon = nil
@@ -233,7 +249,6 @@ function G:move(dir)
       self:showOverlay('won')
     elseif s.over then
       A.sound('lose')
-      self.db.game = nil
       self:showOverlay('over')
     end
   end
@@ -253,7 +268,10 @@ function G:showOverlay(kind)
   o:Show()
 end
 function G:overlayGo()
-  if self.overlayKind == 'won' then self.s.keepGoing = true; self.overlay:Hide() else self:newGame() end
+  if self.overlayKind ~= 'won' then self:newGame(); return end
+  self.s.keepGoing = true
+  -- the move that made the Demon Lord can also have been the last one
+  if self.s.over then A.sound('lose'); self:showOverlay('over') else self.overlay:Hide() end
 end
 function G:swipe()
   if not self.down then return end
@@ -267,6 +285,7 @@ function G:swipe()
 end
 
 function G:OnUpdate(dt)
+  if self.sure then self.sure = self.sure - dt; if self.sure <= 0 then self:arm(nil) end end
   for r = 1, M.N do for c = 1, M.N do
     local v = self.cells[r][c]
     if v.pop then

@@ -28,15 +28,23 @@ function M.gemDamage(t) return (t == M.TAP or not M.TYPES[t]) and 0 or M.castDam
 function M.bossHp(level) return floor(6000 * 1.4 ^ (level - 1) / 100 + 0.5) * 100 end
 
 local rng = A.Kit.rng
+-- a run is plain tables, so it can be saved as it is: s.seed is where the random numbers of the next swap start
 function M.new(seed)
-  local s = { rand = rng(seed or 1), nextId = 0, level = 1, moves = M.MOVES, damage = 0, total = 0, taps = 0, done = false, best = 0 }
+  local s = { nextId = 0, level = 1, moves = M.MOVES, damage = 0, total = 0, taps = 0, done = false, best = 0 }
   s.hp = M.bossHp(1)
-  M.fill(s)
+  M.fill(s, M.rand(s, seed or 1))
   return s
+end
+-- the generator for one swap (or a new board); the seed for the one after it is drawn from it first, out of two numbers:
+-- one alone would start the next swap where this one goes on, and its gems would follow this swap's
+function M.rand(s, seed)
+  local rand = rng(seed or s.seed)
+  s.seed = rand(40000) * 50000 + rand(50000)
+  return rand
 end
 local function gem(s, t, sp) s.nextId = s.nextId + 1; return { id = s.nextId, t = t, sp = sp } end
 -- a new board with no matches on it and at least one move
-function M.fill(s)
+function M.fill(s, rand)
   for guard = 1, 100 do
     s.grid = {}
     for r = 1, M.N do
@@ -44,7 +52,7 @@ function M.fill(s)
       for c = 1, M.N do
         local t
         repeat
-          t = s.rand(#M.TYPES)
+          t = rand(#M.TYPES)
           local row = c > 2 and s.grid[r][c - 1].t == t and s.grid[r][c - 2].t == t
           local col = r > 2 and s.grid[r - 1][c].t == t and s.grid[r - 2][c].t == t
         until not row and not col
@@ -58,6 +66,35 @@ function M.copyGrid(g)
   local out = {}
   for r = 1, M.N do out[r] = {}; for c = 1, M.N do local x = g[r][c]; out[r][c] = x and { id = x.id, t = x.t, sp = x.sp } or false end end
   return out
+end
+
+-- a run read back from the saved variables: nil unless it is whole and still fits these rules
+local SPECIAL = { row = true, col = true, area = true, bomb = true }
+function M.restore(s)
+  if type(s) ~= 'table' or s.done or type(s.grid) ~= 'table' then return nil end
+  local n = {}
+  for _, k in ipairs({ 'seed', 'nextId', 'level', 'moves', 'taps', 'damage', 'total' }) do
+    local v = s[k]
+    if type(v) ~= 'number' or v ~= v or v < 0 or v > 1e12 then return nil end
+    n[k] = (k == 'damage' or k == 'total') and v or floor(v)
+  end
+  if n.level < 1 or n.level > #M.BOSSES or n.moves < 1 then return nil end
+  local seen, grid = {}, {}
+  for r = 1, M.N do
+    grid[r] = {}
+    for c = 1, M.N do
+      local x = type(s.grid[r]) == 'table' and s.grid[r][c]
+      if type(x) ~= 'table' or type(x.id) ~= 'number' or seen[x.id] or x.id > n.nextId then return nil end
+      local bomb = x.sp == 'bomb'
+      if x.sp ~= nil and not SPECIAL[x.sp] or not bomb and not M.TYPES[x.t] or bomb and x.t ~= 0 then return nil end
+      seen[x.id] = true
+      grid[r][c] = { id = floor(x.id), t = floor(x.t), sp = x.sp }
+    end
+  end
+  n.grid, n.done = grid, false
+  n.hp = M.bossHp(n.level)     -- by today's rules
+  if not M.findMove(n) then M.fill(n, M.rand(n)) end
+  return n
 end
 
 -- runs of three or more of a kind: list of { cells = {{r,c}..}, dir = 'h'|'v' }
@@ -105,7 +142,7 @@ function M.findMove(s)
 end
 
 -- clears a set of cells; specials caught in it go off too. Returns the gems cleared (with their cells)
-local function blast(s, g, set, bombColor)
+local function blast(rand, g, set, bombColor)
   local queue, cleared = {}, {}
   for key in pairs(set) do queue[#queue + 1] = key end
   local i = 1
@@ -120,7 +157,7 @@ local function blast(s, g, set, bombColor)
       elseif x.sp == 'col' then for k = 1, M.N do more[#more + 1] = k * 100 + c end
       elseif x.sp == 'area' then for dr = -1, 1 do for dc = -1, 1 do local rr, cc = r + dr, c + dc; if rr >= 1 and rr <= M.N and cc >= 1 and cc <= M.N then more[#more + 1] = rr * 100 + cc end end end
       elseif x.sp == 'bomb' then
-        local color = bombColor or s.rand(#M.TYPES)
+        local color = bombColor or rand(#M.TYPES)
         for rr = 1, M.N do for cc = 1, M.N do local y = g[rr][cc]; if y and y.t == color then more[#more + 1] = rr * 100 + cc end end end
       end
       for _, k in ipairs(more) do if not cleared[k] then queue[#queue + 1] = k end end
@@ -134,6 +171,7 @@ end
 function M.swap(s, a, b)
   if s.done then return nil, 'over' end
   if not M.valid(s, a, b) then return nil, 'no match' end
+  local rand = M.rand(s)
   local g = s.grid
   local x, y = g[a[1]][a[2]], g[b[1]][b[2]]
   g[a[1]][a[2]], g[b[1]][b[2]] = y, x
@@ -145,12 +183,12 @@ function M.swap(s, a, b)
   if x.sp == 'bomb' or y.sp == 'bomb' then
     local bomb, other, bc = x.sp == 'bomb' and x or y, x.sp == 'bomb' and y or x, x.sp == 'bomb' and b or a
     local set = {}
-    local color = other.t > 0 and other.t or s.rand(#M.TYPES)
+    local color = other.t > 0 and other.t or rand(#M.TYPES)
     for r = 1, M.N do for c = 1, M.N do if g[r][c] == bomb or g[r][c].t == color then set[r * 100 + c] = true end end end
-    first = blast(s, g, set, color)
+    first = blast(rand, g, set, color)
   end
   while true do
-    local cleared, made = first, {}
+    local cleared, made, put = first, {}, {}
     first = nil
     if not cleared then
       local runs = M.runs(g)
@@ -165,13 +203,18 @@ function M.swap(s, a, b)
         for _, rc in ipairs(run.cells) do
           if (rc[1] == a[1] and rc[2] == a[2]) or (rc[1] == b[1] and rc[2] == b[2]) then at = rc end
         end
-        for _, rc in ipairs(run.cells) do if count[rc[1] * 100 + rc[2]] > 1 then at = at or rc; if n < 5 then keep[rc[1] * 100 + rc[2]] = 'area' end end end
+        for _, rc in ipairs(run.cells) do if count[rc[1] * 100 + rc[2]] > 1 then
+          at = at or rc
+          local k = rc[1] * 100 + rc[2]
+          if n < 5 and keep[k] ~= 'bomb' then keep[k] = 'area' end     -- five in a row stay Rain of Fire, whichever way they lie
+        end end
         at = at or run.cells[floor((n + 1) / 2)]
         local k = at[1] * 100 + at[2]
         if n >= 5 then keep[k] = 'bomb' elseif n == 4 and not keep[k] then keep[k] = run.dir == 'h' and 'row' or 'col' end
       end
-      for k in pairs(keep) do set[k] = nil end
-      cleared = blast(s, g, set)
+      -- the gem that becomes the special one is not cleared - unless it is a special gem itself: that one goes off first
+      for k in pairs(keep) do if not g[floor(k / 100)][k % 100].sp then set[k] = nil end end
+      cleared = blast(rand, g, set)
       for k, sp in pairs(keep) do
         local r, c = floor(k / 100), k % 100
         local old = g[r][c]
@@ -179,6 +222,7 @@ function M.swap(s, a, b)
           local ng = gem(s, sp == 'bomb' and 0 or old.t, sp)
           g[r][c] = ng
           made[ng.id] = sp
+          put[k] = true
         end
       end
     end
@@ -188,7 +232,7 @@ function M.swap(s, a, b)
     for k, cl in pairs(cleared) do
       ids[cl.gem.id] = true
       if cl.gem.t == M.TAP then taps = taps + 1 else dmg = dmg + M.gemDamage(cl.gem.t) end
-      g[cl.r][cl.c] = false
+      if not put[k] then g[cl.r][cl.c] = false end
     end
     dmg = dmg * mult
     s.damage = s.damage + dmg
@@ -201,7 +245,7 @@ function M.swap(s, a, b)
     for c = 1, M.N do
       local w = M.N
       for r = M.N, 1, -1 do if g[r][c] then local v = g[r][c]; g[r][c] = false; g[w][c] = v; w = w - 1 end end
-      for r = w, 1, -1 do g[r][c] = gem(s, s.rand(#M.TYPES)) end
+      for r = w, 1, -1 do g[r][c] = gem(s, rand(#M.TYPES)) end
     end
     steps[#steps + 1] = { grid = M.copyGrid(g), cleared = ids, damage = dmg, cascade = cascade, mult = mult, made = made, moves = extra }
     if cascade > 30 then break end
@@ -216,7 +260,7 @@ function M.swap(s, a, b)
     result = 'boss'
     if s.level > #M.BOSSES then s.done, s.won = true, true end
   elseif s.moves <= 0 then s.done = true; result = 'over' end
-  if not s.done and not M.findMove(s) then M.fill(s); steps[#steps + 1] = { grid = M.copyGrid(s.grid), shuffled = true } end
+  if not s.done and not M.findMove(s) then M.fill(s, rand); steps[#steps + 1] = { grid = M.copyGrid(s.grid), shuffled = true } end
   return steps, result
 end
 
@@ -289,11 +333,11 @@ function G:build()
     t:SetText(A.SPELLS[key].name .. '  ' .. K.paint(C.gold, i == M.TAP and '+1 move' or K.num(M.castDamage(key))))
   end
   local note = K.text(side, 11, C.dim, 'LEFT'); note:SetPoint('TOPLEFT', 16, y - 112); note:SetPoint('TOPRIGHT', -14, y - 112); note:SetWordWrap(true); note:SetSpacing(2)
-  note:SetText('Chain reactions hit harder: x1.5, x2 ... Four in a row: a gem that clears its line. Five: Rain of Fire, clears one kind. An L or T: Hellfire. Every 3 Life Tap gems: +1 move.')
+  note:SetText('Chain reactions hit harder: x1.5, x2 ... Four in a row: a gem that clears its line. Five: Rain of Fire - swap it with any gem to clear that kind. An L or T: Hellfire. Every 3 Life Tap gems: +1 move.')
   self.msg = K.text(side, 14, C.gold, 'CENTER'); self.msg:SetPoint('BOTTOM', 0, 66)
   self.hintBtn = K.button(side, 110, 34, 'Hint', function() self:hint() end, 'normal', 13)
   self.hintBtn:SetPoint('BOTTOMLEFT', 16, 16)
-  self.newBtn = K.button(side, 226, 34, 'New game', function() self:newGame() end, 'orange', 14)
+  self.newBtn = K.button(side, 226, 34, 'New game', function() self:askNew() end, 'orange', 14)
   self.newBtn:SetPoint('BOTTOMRIGHT', -16, 16)
 end
 
@@ -335,6 +379,8 @@ function G:paintGem(v, x)
   v.ring:SetShown(x.sp == 'area'); v.ring:SetVertexColor(1, 0.55, 0.2, 1)
 end
 
+-- how see-through a gem is runs under its own key (v.spark), so that a hint does not stop a gem on its way
+local function solid(v) K.tweens[v.spark] = nil; v:SetAlpha(1) end
 -- draws a board: every gem moves (with a tween) to its cell; new ones drop in from above, gone ones shrink away
 function G:showGrid(grid, made, dur)
   local seen = {}
@@ -351,6 +397,7 @@ function G:showGrid(grid, made, dur)
         else v.x, v.y = tx, ty + CS * (M.N - r + 1) * 0.6 + 40 end
       end
       if v.t ~= x.t or v.sp ~= x.sp then self:paintGem(v, x); v.t, v.sp = x.t, x.sp end
+      if not (made and made[x.id]) then solid(v) end
       local fx, fy = v.x, v.y
       v.x, v.y = tx, ty
       if dur and dur > 0 and (fx ~= tx or fy ~= ty) then
@@ -361,25 +408,52 @@ function G:showGrid(grid, made, dur)
   for id, v in pairs(self.views) do
     if not seen[id] then
       self.views[id] = nil
+      solid(v)
       K.tween(v, 0.16, function(f) v:SetAlpha(1 - f); v:SetSize((CS - 6) * (1 + 0.4 * f), (CS - 6) * (1 + 0.4 * f)) end,
         function() v:Hide(); v:SetSize(CS - 6, CS - 6); self.pool[#self.pool + 1] = v end)
     end
   end
 end
 
+-- while a run is on, New game asks first
+function G:askNew()
+  if not self.sure and self.db.run and not self.s.done then self:arm(3) else self:newGame() end
+end
+-- the button waits `secs` seconds for the second click (nil: back to normal)
+function G:arm(secs)
+  self.sure = secs
+  self.newBtn:SetLabel(secs and 'Sure?' or 'New game')
+  self.newBtn:SetStyle(secs and 'red' or 'orange')
+end
 function G:newGame()
-  self.s = M.new(math.random(1, 2000000000))
+  self:begin(M.new(math.random(1, 2000000000)))
+  self.db.run = nil
+  A.sound('open')
+end
+-- shows a run from its board: a new one or a saved one
+function G:begin(s)
+  self:arm(nil)
+  self.s = s
   self.queue, self.sel_ = {}, nil
+  self.sel:Hide()
   self.busy, self.result = false, nil   -- also in the middle of a swap: the old run's result is not the new one's
-  for id, v in pairs(self.views) do v:Hide(); self.pool[#self.pool + 1] = v; self.views[id] = nil end
+  for id, v in pairs(self.views) do solid(v); K.tweens[v] = nil; v:Hide(); self.pool[#self.pool + 1] = v; self.views[id] = nil end
   self.pop:clear()
   self:showGrid(self.s.grid, nil, 0.3)
   self.msg:SetText('')
   self:refreshSide()
-  A.sound('open')
 end
-function G:Show() self.f:Show(); if not self.s then self:newGame() else self:refreshSide() end end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Show()
+  self.f:Show()
+  if self.s then self:refreshSide(); return end
+  local saved = M.restore(self.db.run)     -- one that does not fit (any more) gives way to a new run
+  if not saved then self:newGame(); return end
+  self:begin(saved)
+  self.db.run = saved
+  self.msg:SetText('Your run goes on')
+end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:arm(nil) end
+function G:OnPause() self.press = nil end      -- a press that was taken away swaps nothing
 
 function G:refreshSide()
   local s = self.s
@@ -442,6 +516,8 @@ function G:try(a, b)
     end
     return
   end
+  self.db.run = not s.done and s or nil     -- the run as it is after this swap, for a reload
+  self.msg:SetText('')
   -- kept before the steps are played: New game, leaving or a reload in the middle must not lose a beaten boss
   if result then self.db.best = max(self.db.best or 0, s.level - 1) end
   self.queue = steps
@@ -454,11 +530,12 @@ function G:viewAt(rc)
   return x and self.views[x.id]
 end
 function G:hint()
+  if self.busy or self.s.done then return end
   local a, b = M.findMove(self.s)
   if not a then return end
   for _, rc in ipairs({ a, b }) do
     local v = self:viewAt(rc)
-    if v then K.tween(v, 0.8, function(_, raw) v:SetAlpha(0.45 + 0.55 * math.abs(math.cos(raw * math.pi * 3))) end, function() v:SetAlpha(1) end) end
+    if v then K.tween(v.spark, 0.8, function(_, raw) v:SetAlpha(0.45 + 0.55 * math.abs(math.cos(raw * math.pi * 3))) end, function() v:SetAlpha(1) end) end
   end
   A.sound('select')
 end
@@ -466,6 +543,7 @@ end
 -- plays the steps of a swap one after another: the swap, then each clear (damage pops) and fall
 function G:OnUpdate(dt)
   self.pop:update(dt)
+  if self.sure then self.sure = self.sure - dt; if self.sure <= 0 then self:arm(nil) end end
   if not self.busy then return end
   self.wait = self.wait - dt
   if self.wait > 0 then return end
@@ -484,7 +562,7 @@ function G:OnUpdate(dt)
     return
   end
   if step.swap then self:showGrid(step.grid, nil, 0.15); A.sound('flip'); self.wait = 0.17; return end
-  if step.shuffled then self:showGrid(step.grid, nil, 0.3); self.msg:SetText('No moves left - new gems'); self.wait = 0.35; return end
+  if step.shuffled then self:showGrid(step.grid, nil, 0.3); self.msg:SetText('No match possible - new gems'); self.wait = 0.35; return end
   self:showGrid(step.grid, step.made, 0.2)
   if step.damage > 0 then
     self.pop:show(K.num(step.damage) .. (step.mult > 1 and ('  x' .. K.dec(step.mult, 1)) or ''), BW / 2, BW / 2 + 40 - step.cascade * 4, step.mult > 1 and C.flame or C.gold, 16 + min(10, step.cascade * 2), 0.9)
@@ -503,15 +581,15 @@ end
 A.RegisterGame({
   key = 'gems', name = 'Spell Gems', order = 13, ready = true, kind = 'puzzle', icon = A.SPELLS.conflagrate.id,
   tagline = 'Match three spells to cast them. Chain reactions hit harder.',
-  bestLine = function() local b = A.db('gems').best; return b and b > 0 and ('Best: ' .. b .. (b == 1 and ' boss' or ' bosses')) or 'Play' end,
+  bestLine = function() local db = A.db('gems'); local b = db.best; return b and b > 0 and ('Best: ' .. b .. (b == 1 and ' boss' or ' bosses')) or db.run and 'Run in progress' or 'Play' end,
   help = {
     '|cffffd040Swap two gems next to each other to line up three or more of a kind.|r Click a gem then its neighbour, or drag it.',
     ' ',
     'Every gem is a spell: three of them cast it once for its real damage (the Forever Warlock Sim\'s standard character). Chain reactions hit harder: x1.5, x2 and so on. |cff4fa3ffLife Tap|r gems give a move for every three.',
     ' ',
-    'Four in a row: a gem that clears its whole line. Five: Rain of Fire, which clears every gem of one kind. An L or a T: Hellfire, which clears around it.',
+    'Four in a row: a gem that clears its whole line. Five: Rain of Fire - swap it with any gem to clear that kind. An L or a T: Hellfire, which clears around it.',
     ' ',
-    'Beat each Molten Core boss in ' .. M.MOVES .. ' moves - Ragnaros is the last one. H shows a move.',
+    'Beat each Molten Core boss in ' .. M.MOVES .. ' moves - Ragnaros is the last one. Every boss starts with ' .. M.MOVES .. ' new moves. H shows a move. The run is saved after every swap.',
   },
   create = function(parent) return G.create(parent) end,
 })

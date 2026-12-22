@@ -1,5 +1,6 @@
 // Warlock Connections: makes 400 puzzles and checks each one - four groups of four, sixteen different things, every
-// thing fits exactly one of the four groups shown (no other answer possible), the daily puzzle is the same for a day.
+// thing fits exactly one of the four groups shown (no other answer possible) and is not a near miss of another one (a
+// channelled spell with the damage-over-time group ...), the daily puzzle is the same for a day.
 // Then plays through the real buttons: a wrong guess, a "one away", the four groups (a win), and a lost puzzle.
 //   node tools/check-connections.js
 const { boot } = require('./host.js');
@@ -30,6 +31,31 @@ function CCHECK(n)
   local cats = 0
   for _ in pairs(used) do cats = cats + 1 end
   return fails .. '|' .. cats .. '/' .. #R.CATS .. '|' .. table.concat(bad, '; ')
+end
+-- near misses, written down here by hand from the tooltip texts (not read from the game's own list): group = things a
+-- player could fairly put there although they are not in it
+local CHANNELLED = { 'Drain Soul', 'Drain Life', 'Wrack', 'Hellfire', 'Rain of Fire', 'Health Funnel' }
+local NEAR = {
+  dots = CHANNELLED,
+  mana = { 'Soul Harvesting', 'Demonic Energies', 'Fel Vitality', 'Demonic Sacrifice' },
+  cooldown = { 'Amplify Curse', 'Fel Domination', 'Demonic / Dark Rune', 'Major Mana Potion' },
+}
+function CNEAR(from, to)
+  local bad, seen, boards = {}, {}, 0
+  for _, list in pairs(NEAR) do for _, n in ipairs(list) do R.items(); if not R._byName[n] then bad[#bad + 1] = n .. ' is not in the data any more' end end end
+  for day = from, to do
+    local s = R.newPuzzle(R.dailySeed(day))
+    local on = {}
+    for _, n in ipairs(s.board) do on[n] = true end
+    for _, g in ipairs(s.groups) do
+      if NEAR[g.cat] then boards = boards + 1; seen[g.cat] = true end
+      local own = {}
+      for _, n in ipairs(g.items) do own[n] = true end
+      for _, n in ipairs(NEAR[g.cat] or {}) do if on[n] and not own[n] then bad[#bad + 1] = day .. ': ' .. n .. ' with ' .. g.label end end
+    end
+  end
+  for cat in pairs(NEAR) do if not seen[cat] then bad[#bad + 1] = 'no board with ' .. cat end end
+  return boards .. '|' .. #bad .. '|' .. table.concat(bad, '; '):sub(1, 500)
 end
 function CDAILY() local a, b = R.newPuzzle(R.dailySeed(20750)), R.newPuzzle(R.dailySeed(20750)); return table.concat(a.board, ',') == table.concat(b.board, ',') and 'same' or 'different' end
 function CLICK(b)
@@ -65,6 +91,9 @@ const [fails, cats, bad] = String(host.call('CCHECK', 400)).split('|');
 console.log('400 puzzles: ' + fails + ' could not be made, groups used ' + cats);
 if (+fails) fail += fails + ' puzzles could not be made\n';
 if (bad) fail += bad.slice(0, 600) + '\n';
+const [nearBoards, nearN, near] = String(host.call('CNEAR', 20800, 22799)).split('|');
+console.log('2000 days: ' + nearBoards + ' groups with near misses, ' + nearN + ' of those on a board');
+if (+nearN || !+nearBoards) fail += 'near misses: ' + near + '\n';
 if (String(host.call('CDAILY')) !== 'same') fail += 'the daily puzzle differs for the same day\n';
 host.run('__ADDON_NS.open("connections")'); host.layout();
 const win = String(host.call('CPLAY', false));

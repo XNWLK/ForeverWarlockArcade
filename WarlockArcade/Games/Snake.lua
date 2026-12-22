@@ -74,7 +74,7 @@ end
 local G = {}
 G.__index = G
 local CS = 24
-local GRACE = 0.6      -- seconds after the end in which the steering keys do nothing, so that the last turn does not wipe the result
+local GRACE = 0.6      -- seconds after the end in which Space does nothing, so that it does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -102,7 +102,7 @@ function G:build()
   self.headGlow = K.shape(self.layer, 'BACKGROUND', 'glow'); self.headGlow:SetSize(CS * 4, CS * 4); self.headGlow:SetVertexColor(0.75, 0.45, 1, 0.55)
   self.soul = K.shape(self.layer, 'ARTWORK', 'glow'); self.soul:SetSize(CS * 1.8, CS * 1.8)
   self.soulCore = K.shape(self.layer, 'ARTWORK', 'spark', 1); self.soulCore:SetSize(CS, CS)
-  self.shard = K.shape(self.layer, 'ARTWORK', 'glow'); self.shard:SetSize(CS * 2, CS * 2); self.shard:SetVertexColor(1, 0.8, 0.3, 0.9)
+  self.shard = K.shape(self.layer, 'ARTWORK', 'glow'); self.shard:SetSize(CS * 2, CS * 2); self.shard:SetVertexColor(1, 0.8, 0.3, 1)
   self.shardCore = K.shape(self.layer, 'ARTWORK', 'spark', 1); self.shardCore:SetSize(CS * 1.2, CS * 1.2); self.shardCore:SetVertexColor(1, 0.95, 0.6, 1)
   self.top = CreateFrame('Frame', nil, board)
   self.top:SetAllPoints()
@@ -146,6 +146,7 @@ function G:cell(x, y) return 8 + (x - 0.5) * CS, -8 - (y - 0.5) * CS end
 function G:play()
   self.s = S.new(math.random(1, 2000000000))
   self.deadT = nil
+  self.bestBefore = self.db.best or 0   -- "New best!" at the end is against this: the best is saved as the round goes
   self.pop:clear()
   self.idle:SetText(''); self.idle2:SetText('')
   A.sound('go')
@@ -156,7 +157,7 @@ function G:steer(d)
   if not self.s or self.s.done then return end
   S.turn(self.s, d)
 end
-function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Drain the souls'); self.idle2:SetText('Press Start, Enter or an arrow key') end; self:refresh() end
+function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Drain the souls'); self.idle2:SetText('Press Start, Enter or Space') end; self:refresh() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:IsLive() return self.s ~= nil and not self.s.done end
 function G:OnPause() end   -- nothing is held: a turn is one press
@@ -184,7 +185,7 @@ function G:draw()
     local sx, sy = self:cell(s.shard[1], s.shard[2])
     self.shard:ClearAllPoints(); self.shard:SetPoint('CENTER', self.board, 'TOPLEFT', sx, sy)
     self.shardCore:ClearAllPoints(); self.shardCore:SetPoint('CENTER', self.board, 'TOPLEFT', sx, sy)
-    self.shard:SetAlpha(min(1, s.shardLeft / 2))
+    self.shard:SetAlpha(0.9 * min(1, s.shardLeft / 2))
   end
 end
 function G:refresh()
@@ -203,15 +204,16 @@ function G:OnUpdate(dt)
   if not s or s.done then return end
   S.update(s, dt)
   local changed = false
+  -- kept right away: a round left in the middle (or a reload) counts too
+  if s.score > (self.db.best or 0) then self.db.best = s.score end
   for _, e in ipairs(s.events) do
     if e.kind == 'soul' then local x, y = self:cell(e.x, e.y); self.pop:show('+1', x, S.H * CS + 16 + y, C.fel, 13, 0.5); A.sound('pop'); changed = true
     elseif e.kind == 'shard' then local x, y = self:cell(e.x, e.y); self.pop:show('+5 soul shard', x, S.H * CS + 16 + y, C.gold, 15, 0.8); A.sound('coin'); changed = true
     else
       A.sound('crit'); A.sound('lose')
       self.deadT = GRACE
-      local isNew = s.score > (self.db.best or 0)
-      if isNew then self.db.best = s.score end
-      self.idle:SetText((e.kind == 'wall' and 'Into the wall! ' or 'The beam bit itself! ') .. s.score .. ' souls')
+      local isNew = s.score > (self.bestBefore or 0)
+      self.idle:SetText((e.kind == 'wall' and 'Into the wall! ' or 'The beam bit itself! ') .. s.score .. (s.score == 1 and ' soul' or ' souls'))
       self.idle2:SetText(isNew and 'New best!' or ('Best: ' .. (self.db.best or 0)))
       changed = true
     end
@@ -222,23 +224,21 @@ function G:OnUpdate(dt)
 end
 local KEYMAP = { UP = 'UP', DOWN = 'DOWN', LEFT = 'LEFT', RIGHT = 'RIGHT', W = 'UP', S = 'DOWN', A = 'LEFT', D = 'RIGHT' }
 function G:OnKey(key)
-  local d = KEYMAP[key]
-  if self.deadT and (d or key == 'SPACE') then return true end
-  if d then
-    if not self.s or self.s.done then self:play() end
-    self:steer(d)
-    return true
+  if self:IsLive() then
+    if KEYMAP[key] then self:steer(KEYMAP[key]); return true end
+    return false
   end
-  if (key == 'ENTER' or key == 'SPACE') and (not self.s or self.s.done) then self:play(); return true end
-  return false
+  -- no round on: only Enter and Space start one, every other key is the player's own (walking, spells)
+  if key == 'ENTER' or (key == 'SPACE' and not self.deadT) then self:play(); return true end
+  return key == 'SPACE'
 end
 
 A.RegisterGame({
   key = 'snake', name = 'Drain Snake', order = 22, ready = true, kind = 'action', icon = A.SPELLS.baneOfAgony.id,
   tagline = 'Steer your Drain Soul beam to the souls. Do not bite yourself.',
-  bestLine = function() local b = A.db('snake').best; return b and b > 0 and ('Best: ' .. b .. ' souls') or 'Play' end,
+  bestLine = function() local b = A.db('snake').best; return b and b > 0 and ('Best: ' .. b .. (b == 1 and ' soul' or ' souls')) or 'Play' end,
   help = {
-    '|cffffd040Steer your Drain Soul beam to the souls.|r Arrow keys or W A S D (or the buttons). Every soul makes the beam longer and a little faster.',
+    '|cffffd040Steer your Drain Soul beam to the souls.|r Enter or Space starts, the arrow keys or W A S D steer (or the buttons). Every soul makes the beam longer and a little faster.',
     ' ',
     'Every fifth soul a gold soul shard shows up for a few seconds - worth five. Touching the wall or the beam itself ends the drain.',
   },

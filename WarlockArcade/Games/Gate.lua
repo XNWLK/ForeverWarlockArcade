@@ -1,8 +1,8 @@
 -- Demon Gate: the crusade marches on your gate. Build spell towers beside the road: each one is a Warlock spell with its
 -- real numbers (the sim's standard character) - Searing Pain and Shadow Bolt hit with their real damage at their real
 -- cast times, Corruption and Immolate put their real ticks on the target, Hellfire burns everything close, Curse of the
--- Elements makes the enemies near it take 10% more. Gold for every enemy; upgrade towers (level 2 and 3) or sell them.
--- Fifteen waves, a champion every fifth. An enemy that reaches the gate costs a life; twenty lives.
+-- Elements makes the enemies near it take more (its real percentage). Gold for every enemy; upgrade towers (level 2
+-- and 3) or sell them. Fifteen waves, a champion every fifth. An enemy that reaches the gate costs a life; twenty lives.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
@@ -21,13 +21,15 @@ local ch = A.CHARACTER
 local crit = 1 + ch.critPct / 100 * (ch.critMult - 1)
 local function direct(key) local s, c = A.SPELLS[key], A.CAST[key]; return (c and c.direct or (s.base and (s.base + (s.coef or 0) * ch.sp)) or 0) * crit end
 local function tick(key) local s, c = A.SPELLS[key], A.CAST[key]; return c and c.tick or (s.tickBase and (s.tickBase + (s.tickCoef or 0) * ch.sp)) or 0 end
+local function dot(key) local c = A.CAST[key]; return { tick = c.tick, ticks = c.ticks, every = c.every } end
+D.CURSE = (A.CURSE_ELEMENTS_PCT or 10) / 100
 D.TOWERS = {
   { key = 'searingPain', cost = 60, range = 2.4, every = A.SPELLS.searingPain.cast, hit = direct('searingPain'), note = 'Quick hits on one enemy' },
   { key = 'shadowBolt', cost = 110, range = 3.4, every = A.SPELLS.shadowBolt.cast, hit = direct('shadowBolt'), note = 'Big hits on one enemy, slow' },
-  { key = 'corruption', cost = 90, range = 3, every = 1.5, dot = { tick = tick('corruption'), ticks = 6, every = 3 }, note = 'Puts Corruption on an enemy without it' },
-  { key = 'immolate', cost = 100, range = 3, every = 2, hit = direct('immolate'), dot = { tick = tick('immolate'), ticks = 5, every = 3 }, note = 'A hit, then Immolate ticks' },
-  { key = 'hellfire', cost = 160, range = 1.6, every = 1, aoe = tick('hellfire'), note = 'Burns every enemy close to it, every second' },
-  { key = 'curseOfElements', cost = 120, range = 2.6, curse = 0.1, note = 'Enemies near it take 10% more damage' },
+  { key = 'corruption', cost = 90, range = 3, every = 1.5, dot = dot('corruption'), note = 'One Corruption per enemy at a time' },
+  { key = 'immolate', cost = 100, range = 3, every = 2, hit = direct('immolate'), dot = dot('immolate'), note = 'Hit and ticks, one Immolate per enemy' },
+  { key = 'hellfire', cost = 160, range = 1.6, every = 1, aoe = tick('hellfire'), note = 'Burns every enemy close by, every second' },
+  { key = 'curseOfElements', cost = 120, range = 2.6, curse = D.CURSE, note = 'Enemies near it take ' .. K.num(D.CURSE * 100) .. '% more damage' },
 }
 D.KINDS = {
   footman = { hp = 1, speed = 52, size = 14, color = { 0.85, 0.82, 0.75 }, name = 'Footman' },
@@ -311,7 +313,7 @@ function G:build()
     self.pickBtns[i] = b
   end
   -- the chosen tower
-  self.info = K.text(side, 12, C.text, 'LEFT'); self.info:SetPoint('TOPLEFT', 14, -286); self.info:SetPoint('TOPRIGHT', -14, -286); self.info:SetWordWrap(true); self.info:SetSpacing(2)
+  self.info = K.text(side, 12, C.text, 'LEFT'); self.info:SetPoint('TOPLEFT', 14, -282); self.info:SetPoint('TOPRIGHT', -14, -282); self.info:SetWordWrap(true); self.info:SetSpacing(2)
   self.upBtn = K.button(side, 132, 32, 'Upgrade', function() self:upgrade() end, 'blue', 12)
   self.upBtn:SetPoint('BOTTOMLEFT', 14, 62)
   self.sellBtn = K.button(side, 132, 32, 'Sell', function() self:sell() end, 'red', 12)
@@ -323,10 +325,12 @@ end
 function G:towerTip(i)
   local T = D.TOWERS[i]
   local lines = { { A.SPELLS[T.key].name .. ' tower - ' .. T.cost .. ' gold', { 1, 1, 1 } }, { T.note, C.gold } }
-  if T.hit then lines[#lines + 1] = { K.num(T.hit) .. ' damage every ' .. K.dec(T.every, 1) .. ' s (the spell\'s real damage and cast time)', C.text } end
-  if T.dot then lines[#lines + 1] = { T.dot.ticks .. ' ticks of ' .. K.num(T.dot.tick) .. ', one every ' .. T.dot.every .. ' s', C.text } end
+  local ticks = T.dot and T.dot.ticks .. ' ticks of ' .. K.num(T.dot.tick) .. ', one every ' .. T.dot.every .. ' s'
+  if T.hit and T.dot then lines[#lines + 1] = { K.num(T.hit) .. ' damage, then ' .. ticks, C.text }
+  elseif T.hit then lines[#lines + 1] = { K.num(T.hit) .. ' damage every ' .. K.dec(T.every, 1) .. ' s (the spell\'s real damage and cast time)', C.text } end
+  if T.dot and not T.hit then lines[#lines + 1] = { ticks, C.text } end
   if T.aoe then lines[#lines + 1] = { K.num(T.aoe) .. ' damage a second to all close by (Hellfire\'s real tick)', C.text } end
-  if T.curse then lines[#lines + 1] = { '+10% damage taken (level 2: 15%, level 3: 21%)', C.text } end
+  if T.curse then lines[#lines + 1] = { '+' .. K.num(T.curse * 100) .. '% damage taken (level 2: ' .. K.num(T.curse * D.LEVEL[2] * 100) .. '%, level 3: ' .. K.num(T.curse * D.LEVEL[3] * 100) .. '%)', C.text } end
   lines[#lines + 1] = { 'Range ' .. K.dec(T.range, 1) .. ' squares. Levels 2 and 3: x1.5 and x2.1.', C.dim }
   return lines
 end
@@ -344,6 +348,7 @@ end
 function G:newGame()
   self:arm(nil)
   self.s = D.new()
+  self.bestBefore = self.db.best or 0   -- "new best!" at the end is against this: the best is saved wave by wave
   self.sel = nil
   for t in pairs(self.tviews) do self:dropTower(t) end
   for id in pairs(self.eviews) do self:dropEnemy(id) end
@@ -494,7 +499,7 @@ function G:refresh()
     self.range:SetSize(rr, rr); self.range:ClearAllPoints(); self.range:SetPoint('CENTER', self.board, 'TOPLEFT', x, y); self.range:SetVertexColor(1, 0.85, 0.4, 0.3); self.range:Show()
     self.rangeFill:SetSize(rr, rr); self.rangeFill:ClearAllPoints(); self.rangeFill:SetPoint('CENTER', self.board, 'TOPLEFT', x, y); self.rangeFill:SetVertexColor(1, 0.85, 0.4, 0.07); self.rangeFill:Show()
   else
-    self.info:SetText('Building: ' .. A.SPELLS[T.key].name .. ' tower (' .. T.cost .. ' gold)\n' .. T.note .. '\nClick an empty square beside the road. Click a tower to choose it; right-click sells.')
+    self.info:SetText('Build: ' .. A.SPELLS[T.key].name .. ' (' .. T.cost .. ' gold)\n' .. T.note .. '\nClick a free square to build. Click a tower to choose it, right-click sells.')
     self.upBtn:SetEnabled(false); self.sellBtn:SetEnabled(false)
     self.range:Hide(); self.rangeFill:Hide()
   end
@@ -529,8 +534,9 @@ function G:OnUpdate(dt)
       self.banner:SetText('Wave ' .. s.wave .. ' held!  +' .. e.gold .. ' gold'); A.sound('levelup'); changed = true
     elseif e.kind == 'wave' then changed = true
     elseif e.kind == 'won' or e.kind == 'lost' then
-      self.db.best = max(self.db.best or 0, s.won and D.WAVES or s.wave - 1)
-      self.banner:SetText(s.won and 'The gate held! All fifteen waves' or ('The gate fell in wave ' .. s.wave))
+      local held = s.won and D.WAVES or s.wave - 1
+      self.db.best = max(self.db.best or 0, held)
+      self.banner:SetText((s.won and 'The gate held! All fifteen waves' or ('The gate fell in wave ' .. s.wave)) .. (held > (self.bestBefore or 0) and ' - |cff60ff60new best!|r' or ''))
       A.sound(s.won and 'win' or 'lose'); changed = true
     end
   end
@@ -553,6 +559,7 @@ function G:OnUpdate(dt)
   if changed or self.tick > 0.3 then self.tick = 0; self:refresh() end
 end
 function G:OnKey(key)
+  if self.s.done then return false end      -- nothing to do any more: the keys are the player's own
   local i = tonumber(key)
   if i and D.TOWERS[i] and key == tostring(i) then self.pick = i; self.sel = nil; self:refresh(); return true end
   if key == 'SPACE' or key == 'ENTER' then self:nextWave(); return true end
@@ -568,7 +575,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Hold the gate for fifteen waves.|r Pick a tower (or press 1-6) and click an empty square beside the road. Space or Enter starts the next wave.',
     ' ',
-    'Every tower is a Warlock spell with its real numbers (the Forever Warlock Sim\'s standard character): Searing Pain and Shadow Bolt hit with their real damage at their real cast times, Corruption and Immolate put their real ticks on the enemy, Hellfire burns all close by, Curse of the Elements makes enemies near it take more damage.',
+    'Every tower is a Warlock spell with its real numbers (the Forever Warlock Sim\'s standard character): Searing Pain and Shadow Bolt hit with their real damage at their real cast times, Corruption and Immolate put their real ticks on the enemy, Hellfire burns all close by, Curse of the Elements makes enemies near it take more damage. A second Corruption or Immolate tower does not add to the same enemy; it takes the next one.',
     ' ',
     'Gold for every enemy and every wave held. Click a tower to choose it: Upgrade (U) makes it hit x1.5 and x2.1; Sell (right-click) gives 60% back. An enemy at the gate costs a life, a champion five.',
   },

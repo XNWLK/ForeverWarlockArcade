@@ -1,4 +1,4 @@
--- Shard & Mult: the rules (no drawing). A Balatro-style card game with Warlock spells for suits, talents for jokers
+-- Shard & Mult: the rules (no drawing). A poker-hand roguelike with Warlock spells for suits, talents for jokers
 -- and Molten Core bosses for boss blinds. Every action changes the run at once and returns a report of what happened,
 -- step by step; the screen (ShardUI.lua) only replays that report. So the run is always whole and can be saved.
 --
@@ -25,7 +25,7 @@ function R.isShadow(c) return R.SUITS[c.suit].school == 'shadow' end
 function R.isFire(c) return R.SUITS[c.suit].school == 'fire' end
 function R.cardName(c) return R.rankName(c.rank) .. ' of ' .. R.SUITS[c.suit].name end
 
--- poker hands, best first: base chips, base mult, + per level (Balatro's values)
+-- poker hands, best first: base chips, base mult, + per level
 R.HANDS = {
   { key = 'flushFive', name = 'Flush Five', chips = 160, mult = 16, lc = 50, lm = 3, secret = true },
   { key = 'flushHouse', name = 'Flush House', chips = 140, mult = 14, lc = 40, lm = 4, secret = true },
@@ -43,11 +43,11 @@ R.HANDS = {
 R.HAND = {}
 for i, h in ipairs(R.HANDS) do R.HAND[h.key] = h; h.index = i end
 
--- a little gentler than Balatro (300, 800, 2000, 5000, 11000, 20000, 35000, 50000): a game for a few minutes of fun
+-- the health grows gently: a game for a few minutes of fun
 R.ANTE_BASE = { 300, 700, 1600, 3500, 7000, 13000, 22000, 35000 }
 function R.anteBase(a)
   if a <= 8 then return R.ANTE_BASE[a] end
-  return floor(35000 * 2.4 ^ (a - 8) / 1000) * 1000
+  return floor(35000 * 2.4 ^ (a - 8) / 1000) * 1000.0     -- not in whole numbers: the web page's end at 2 billion
 end
 R.BLINDS = {
   { key = 'small', name = 'Training Dummy', mult = 1, reward = 3 },
@@ -59,7 +59,7 @@ R.BLINDS = {
 R.BOSSES = {
   lucifron = { name = 'Lucifron', spell = 'Curse of Lucifron', text = 'Every discard costs 1 gold.', discardCost = 1 },
   magmadar = { name = 'Magmadar', spell = 'Panic', text = 'Demon cards (J, Q, K) are feared: they score nothing.', debuff = 'demon' },
-  shazzrah = { name = 'Shazzrah', spell = 'Counterspell', text = 'The first card of every hand is countered and scores nothing.', counterFirst = true },
+  shazzrah = { name = 'Shazzrah', spell = 'Counterspell', text = 'The first card to score in every hand is countered and scores nothing.', counterFirst = true },
   garr = { name = 'Garr', spell = 'Firesworn', text = 'Eight Firesworn stand by him: twice the health.', healthMult = 2, minAnte = 2 },
   geddon = { name = 'Baron Geddon', spell = 'Ignite Mana', text = 'Every hand you play burns 1 gold.', handCost = 1 },
   majordomo = { name = 'Majordomo Executus', spell = 'Magic Reflection', text = 'Your first hand is reflected: it deals half damage.', firstHalf = true },
@@ -107,7 +107,7 @@ t('pandemic', 4, 2, 'Crits of Corruption cards deal x2 instead of x1.5 (the real
 t('conflagrate', 7, 2, 'Immolate cards score twice.', 'mod', nil, { retrigger = R.IMMO })
 t('improvedShadowBolt', 7, 2, 'When a Shadow Bolt card crits, every later Shadow card in that hand gives x1.2 Mult (the real +20% Shadow damage taken).', 'card',
   function(ctx, c) if ctx.isb and R.isShadow(c) and ctx.isb < ctx.cardIndex then return { xmult = 1.2 } end end)
-t('nightfall', 6, 2, 'Every scored Corruption card has a 1 in 4 chance to make the next Shadow Bolt card score twice (Shadow Trance).', 'mod', nil, { nightfall = 4 })
+t('nightfall', 6, 2, 'Every scored Corruption card has a 1 in 4 chance to make the next Shadow Bolt card after it score twice (Shadow Trance). Cards score in the order you click them: Corruption first.', 'mod', nil, { nightfall = 4 })
 t('shadowAndFlame', 7, 2, 'x1.5 Mult if the hand scores both a Shadow and a Fire card.', 'hand',
   function(ctx) if ctx.shadowScored and ctx.fireScored then return { xmult = 1.5 } end end)
 t('demonicSacrifice', 7, 2, 'x2 Mult if no demon card (J, Q, K) scored in the hand.', 'hand',
@@ -206,6 +206,13 @@ local function draw(run, n)
   end
   return drawn
 end
+-- no card left in the hand or the pile and the blind still stands: the run is over
+function R.outOfCards(run)
+  local b = run.blind
+  if run.phase ~= 'blind' or #b.hand > 0 or #b.pile > 0 then return false end
+  run.phase = 'over'
+  return true
+end
 function R.fillHand(run) local b = run.blind; return draw(run, max(0, R.handSize(run, b.info) - #b.hand)) end
 
 function R.startBlind(run)
@@ -217,6 +224,7 @@ function R.startBlind(run)
   run.phase = 'blind'
   R.fillHand(run)
   R.sortHand(run, run.sortBy or 'rank')
+  R.outOfCards(run)
   return run.blind
 end
 
@@ -312,13 +320,14 @@ local function applyEffect(ctx, e, step)
   return true
 end
 
--- Plays the cards with these ids. Returns the report, or nil and a reason.
+-- Plays the cards with these ids: they score in that order. Returns the report, or nil and a reason.
 function R.play(run, ids)
   local b = run.blind
   if run.phase ~= 'blind' or not b or b.hands <= 0 then return nil, 'No hands left' end
   local chosen, rest, pick = {}, {}, {}
-  for _, id in ipairs(ids) do pick[id] = true end
+  for i, id in ipairs(ids) do pick[id] = i end
   for _, c in ipairs(b.hand) do if pick[c.id] then chosen[#chosen + 1] = c else rest[#rest + 1] = c end end
+  table.sort(chosen, function(x, y) return pick[x.id] < pick[y.id] end)
   if #chosen < 1 or #chosen > 5 then return nil, 'Select 1 to 5 cards' end
   local hand, scoring = R.evaluate(chosen)
   local chips, mult, lvl = R.handValues(run, hand)
@@ -389,11 +398,12 @@ function R.play(run, ids)
       if applyEffect(ctx, d.fn(ctx), s) then push(s) end
     end
   end
-  local damage = floor(ctx.chips * ctx.mult)
+  local damage = floor(ctx.chips * 1.0 * ctx.mult)     -- 1.0: see anteBase
   if b.boss and b.boss.firstHalf and b.handsPlayed == 0 then
     damage = floor(damage / 2)
     push({ kind = 'boss', text = b.boss.spell .. ': half damage' })
   end
+  damage = damage * 1.0
   report.chips, report.mult, report.damage, report.gold = ctx.chips, ctx.mult, damage, ctx.gold
   -- the result
   b.score = b.score + damage
@@ -415,6 +425,7 @@ function R.play(run, ids)
   else
     report.drawn = R.fillHand(run)
     R.sortHand(run, run.sortBy)
+    report.lost = R.outOfCards(run)
   end
   return report
 end
@@ -436,7 +447,7 @@ function R.discard(run, ids)
   run.gold = run.gold - cost
   local drawn = R.fillHand(run)
   R.sortHand(run, run.sortBy)
-  return { gone = gone, drawn = drawn, cost = cost }
+  return { gone = gone, drawn = drawn, cost = cost, lost = R.outOfCards(run) }
 end
 
 -- the blind is beaten: money, then the shop (or the end of the run after Ragnaros)
@@ -453,7 +464,7 @@ function R.win(run)
   run.gold = run.gold + total
   local cash = { lines = lines, total = total, blind = b.info }
   if b.info.key == 'boss' then
-    if b.info.boss.final and not run.endless then run.phase = 'victory'; run.won = true; cash.victory = true
+    if b.info.boss.final and not run.endless then run.phase = 'victory'; run.won = true; run.counted = false; cash.victory = true
     else run.ante = run.ante + 1; run.blindIndex = 1; run.phase = 'shop' end
   else
     run.blindIndex = run.blindIndex + 1; run.phase = 'shop'
@@ -549,6 +560,13 @@ function R.sellTalent(run, slot)
   run.gold = run.gold + v
   return v
 end
+-- talents work from left to right: moves one a place to the left (-1) or right (1). Returns its new place
+function R.moveTalent(run, slot, dir)
+  local t, to = run.talents, slot + dir
+  if not t[slot] or not t[to] then return nil end
+  t[slot], t[to] = t[to], t[slot]
+  return to
+end
 function R.sellItem(run, slot)
   local it = run.items[slot]
   if not it then return nil end
@@ -588,7 +606,7 @@ function R.useItem(run, slot, ids)
     end
   end
   table.remove(run.items, slot)
-  if b then R.sortHand(run, run.sortBy) end
+  if b then R.sortHand(run, run.sortBy); R.outOfCards(run) end
   return true
 end
 function R.leaveShop(run)

@@ -3,7 +3,8 @@
 // Checks: a perfect run deals exactly the rotation's damage, mistakes cost damage, the chart stays on the board with
 // no circle on top of the one before it, the keys can be changed (and swap), no Lua errors, no "nil" on screen.
 // Also: letting go just after each cast and clicking the next one is a perfect run; a pause in the middle of a held cast
-// costs nothing and leaves nothing held.
+// costs nothing and leaves nothing held; Ctrl and Alt cannot be bound (a saved one falls back); two fingers on the board;
+// Stop ends a song without a result or record; the picker's line is the highest best.
 //   node tools/check-circles.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -173,6 +174,86 @@ for (let sp = 1; sp <= 3 && !host.errors.length; sp++) {
 const cp = String(host.call('CPAUSE'));
 console.log('paused in a held cast: ' + cp);
 if (cp !== 'ok') fail += 'paused in a held cast: ' + cp + '\n';
+host.run(`
+local A = __ADDON_NS
+local O = A.CircleRules
+function BESTLINE()
+  local def, db = __ADDON_NS.games.circles, __ADDON_NS.db('circles')
+  local keep, out = db.best, {}
+  for _, b in ipairs({ { nil, 900, 25 }, { 300, 200, 100 }, { [3] = 1234.4 }, { 100, 100 }, {} }) do db.best = b; out[#out + 1] = def.bestLine() end
+  db.best = nil; out[#out + 1] = def.bestLine()
+  db.best = keep
+  local r = table.concat(out, ' | ')
+  return r == 'Best: 900 (Normal) | Best: 300 (Easy) | Best: 1,234 (Hard) | Best: 100 (Normal) | Play | Play' and 'ok' or r
+end
+
+function NOCTRL()
+  local g = A.games.circles.obj
+  g.s = nil; g.db.keys = nil; g:loadKeys(); g:openKeys(); g:startBinding(1)
+  for _, k in ipairs({ 'LCTRL', 'RCTRL', 'LALT', 'RALT' }) do
+    if not g:OnKey(k) or g.keys[1] ~= 'Z' or g.db.keys then return k .. ' was bound' end
+    if g.binding ~= 1 or not g.keysPanel.msg:GetText():match('Ctrl and Alt') then return 'no message, or no longer waiting for a key' end
+  end
+  g:OnKey('LSHIFT')
+  if g.keys[1] ~= 'LSHIFT' or g.keysPanel.msg:GetText() ~= '' then return 'Shift is not bound after it' end
+  local function saved(...) g.db.keys = { ... }; g:loadKeys(); return table.concat(g.keys, ',') end
+  local a, b, c = saved('LCTRL', 'X'), saved('LALT', 'Z'), saved('Q', 'Z')
+  g.db.keys = nil; g:loadKeys(); g:closeKeys()
+  if a ~= 'Z,X' then return 'a saved Ctrl: ' .. a end
+  if b ~= 'X,Z' then return 'a saved Alt, Z on key 2: ' .. b end
+  return c == 'Q,Z' and 'ok' or 'good saved keys changed: ' .. c
+end
+local function song()   -- two casts right after each other
+  local g = A.games.circles.obj
+  g.cursorOnBoard = function() return BOTX, BOTY end
+  g.speedIndex = 2; g:play()
+  local s = g.s
+  local function o(i, t, x) return { i = i, num = i, key = 'shadowBolt', t = t, len = 1, dmg = 100, slider = true, need = 0.8, x = x, y = 200, ex = x + 100, ey = 200 } end
+  s.objs = { o(1, 0.5, 100), o(2, 1.35, 350) }
+  s.length = 4
+  return g, s
+end
+function STOP()
+  local g, s = song()
+  g.db.best = { 0.1, 0.1, 0.1 }
+  BOTX, BOTY = 100, 200
+  while s.t < 0.5 do g:OnUpdate(1 / 120) end
+  g:press('MOUSE'); while s.t < 1.32 do BOTX = O.ball(s.objs[1], s.t); g:OnUpdate(1 / 120) end
+  if s.damage ~= 100 or not next(g.views) then return 'the test song went wrong' end
+  g:Stop()
+  if g:IsLive() or g.s then return 'still on' end
+  if g.db.best[2] ~= 0.1 then return 'a stopped song was recorded' end
+  if next(g.views) or next(g.held) or not g.start:IsShown() or g.start.label:GetText() ~= 'Play' or g.idle:GetText() == '' or not g.keysBtn:IsEnabled() then return 'not back at the start screen' end
+  for _, p in ipairs(g.pop.list) do if p.on then return 'a text is left on the board' end end
+  g:release('MOUSE'); g:Stop(); g:OnUpdate(0.05)
+  g:play(); if not g:IsLive() or g.s.t ~= 0 or g.s.down ~= 0 then return 'the next song does not start fresh' end
+  g.s.done = true; local d = g.s; g:Stop()
+  return g.s == d and 'ok' or 'Stop throws a finished result away'
+end
+-- one finger holds a cast, the next one taps the following circle before the first is up; both are the same board
+function TWOFINGERS()
+  local g, s = song()
+  local b = g.board
+  local a, z = s.objs[1], s.objs[2]
+  BOTX, BOTY = 100, 200
+  while s.t < 0.5 do g:OnUpdate(1 / 120) end
+  b:GetScript('OnMouseDown')(b, 'LeftButton')
+  while s.t < 1.35 do if s.active then BOTX = O.ball(a, s.t) end; g:OnUpdate(1 / 120) end
+  BOTX = 350; b:GetScript('OnMouseDown')(b, 'LeftButton')
+  if s.active ~= z then return 'the second finger does not count while the first is down' end
+  b:GetScript('OnMouseUp')(b, 'LeftButton')
+  while s.t < 1.6 do BOTX = O.ball(z, s.t); g:OnUpdate(1 / 120) end
+  if s.active ~= z or s.counts.interrupted > 0 then return 'lifting the first finger lets go of the second cast' end
+  b:GetScript('OnMouseUp')(b, 'LeftButton')
+  if s.active or s.counts.interrupted ~= 1 or s.down ~= 0 or next(g.held) then return 'lifting the last finger does not let go' end
+  s.done = true
+  return 'ok'
+end
+`, '=cround');
+{ const r = String(host.call('BESTLINE')); console.log('line in the picker: ' + r); if (r !== 'ok') fail += 'line in the picker: ' + r + '\n'; }
+{ const r = String(host.call('NOCTRL')); console.log('Ctrl and Alt: ' + r); if (r !== 'ok') fail += 'Ctrl and Alt: ' + r + '\n'; }
+{ const r = String(host.call('STOP')); console.log('Stop: ' + r); if (r !== 'ok') fail += 'Stop: ' + r + '\n'; }
+{ const r = String(host.call('TWOFINGERS')); console.log('two fingers: ' + r); if (r !== 'ok') fail += 'two fingers: ' + r + '\n'; }
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

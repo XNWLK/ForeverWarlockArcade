@@ -33,6 +33,7 @@ function toc() {
 }
 
 // web: true = like the web page (WOW_WEB), false = like the game
+// page, onPage: what the page would say and hear (web/wow-core.js)
 // storage: the saved text by key (or an object with get and set of its own); combat: the fight is on already
 function boot(opts) {
   opts = opts || {};
@@ -43,7 +44,7 @@ function boot(opts) {
     storage: typeof store.get === 'function' ? store : { get: k => store[k] || null, set: (k, v) => { store[k] = v; } },
     combat: opts.combat, onSave: opts.onSave,
     onError: opts.quiet ? null : (m => console.log('LUA ERROR: ' + m)),
-    meta: {},
+    meta: {}, page: opts.page, onPage: opts.onPage,
   });
   host.resize(opts.width || 1365, 768);
   const t = toc();

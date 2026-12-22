@@ -59,10 +59,18 @@ function W.guess(s, key)
   elseif #s.guesses >= W.MAX then s.done = true end
   return true
 end
+-- a game text ready for the screen: one paragraph, and "some" where the client's raw text has an unsolved formula, like
+-- "((((60 - 26) * 1.5) + 14 ..." or "[(430 + Spirit) * (1)]" (every game that shows such texts uses this).
+-- lines = true keeps the line breaks, for tooltips
+function W.clean(text, lines)
+  text = (text or ''):gsub('%b[]', 'some'):gsub('%b()', function(b) return b:find(' [%*/] ') and 'some' or nil end)
+  text = text:gsub('some[%s%*]+some', 'some'):gsub('some to some', 'some')
+  return (text:gsub(lines and '[ \t]+' or '%s+', ' '):gsub('^ ', ''):gsub(' $', ''))
+end
 -- the talent's text with its name hidden
 function W.hint(target)
   local t = A.TALENTS[target]
-  local text = t.text or ''
+  local text = W.clean(t.text)
   local i, j = text:find(t.name, 1, true)
   while i do text = text:sub(1, i - 1) .. '?????' .. text:sub(j + 1); i, j = text:find(t.name, 1, true) end
   return text
@@ -72,7 +80,7 @@ end
 local G = {}
 G.__index = G
 local TX, TY = 16, -96               -- where the list of talents starts
-local COLS = { { 'Talent', 132 }, { 'Tree', 64 }, { 'Tier', 58 }, { 'Column', 58 }, { 'Ranks', 52 }, { 'Needs one', 54 } }
+local COLS = { { 'Talent', 126 }, { 'Tree', 64 }, { 'Tier', 60 }, { 'Column', 62 }, { 'Ranks', 52 }, { 'Needs one', 54 } }
 local GX, GY, ROWH = 530, -96, 50    -- the guess table
 
 function G.create(parent)
@@ -139,7 +147,7 @@ function G:build()
       if i == 1 then c.a:SetPoint('LEFT', 34, 6); c.a:SetPoint('RIGHT', -3, 6); c.a:SetWordWrap(true)
         c.icon = K.icon(c, 26, nil); c.icon:SetPoint('LEFT', 4, 0)
       else c.a:SetPoint('TOP', 0, -8) end
-      c.b = K.text(c, 10, C.dim, 'CENTER'); c.b:SetPoint('BOTTOM', 0, 5)
+      c.b = K.text(c, 11, C.dim, 'CENTER'); c.b:SetPoint('BOTTOM', 0, 5)
       if i == 1 then c.b:ClearAllPoints(); c.b:SetPoint('BOTTOMLEFT', 34, 5) end
       row.cells[i] = c
       cx = cx + col[2] + 2
@@ -149,7 +157,7 @@ function G:build()
   self.hintBox = K.box(f, 414, 92, C.panel, C.line, 1)
   self.hintBox:SetPoint('TOPLEFT', GX, GY - 18 - W.MAX * ROWH - 6)
   self.hintTitle = K.text(self.hintBox, 11, C.dim, 'LEFT'); self.hintTitle:SetPoint('TOPLEFT', 10, -7)
-  self.hint = K.text(self.hintBox, 12, C.text, 'LEFT'); self.hint:SetPoint('TOPLEFT', 10, -24); self.hint:SetPoint('TOPRIGHT', -10, -24)
+  self.hint = K.text(self.hintBox, 12, C.text, 'LEFT'); self.hint:SetPoint('TOPLEFT', 10, -23); self.hint:SetWidth(394)
   self.hint:SetWordWrap(true); self.hint:SetJustifyV('TOP')
   self.msg = K.text(f, 15, C.gold, 'CENTER'); self.msg:SetPoint('TOP', f, 'TOPLEFT', GX + 207, GY - 18 - W.MAX * ROWH - 112)
   self.msg2 = K.text(f, 12, C.dim, 'CENTER'); self.msg2:SetPoint('TOP', self.msg, 'BOTTOM', 0, -6)
@@ -158,12 +166,25 @@ end
 
 function G:guessed(key) for _, k in ipairs(self.s.guesses) do if k == key then return true end end; return false end
 
+-- the hint in the biggest letters that fit its box; what is still too long loses its last words
+G.HINT_H = 64
+local HINT_FONTS = { { K.FONT, 12 }, { K.FONT, 11 }, { K.FONT, 10 }, { K.FONT_NUM, 11 }, { K.FONT_NUM, 10 } }
+function G:setHint(text)
+  local h = self.hint
+  for _, f in ipairs(HINT_FONTS) do
+    h:SetFont(f[1], f[2], ''); h:SetText(text)
+    if h:GetStringHeight() <= G.HINT_H then return end
+  end
+  while h:GetStringHeight() > G.HINT_H and text:find(' ') do text = text:gsub('%s+%S*$', ''); h:SetText(text .. ' ...') end
+end
+
 local function paintCell(c, state, text, sub)
   local col = (state == 'same') and { 0.16, 0.45, 0.16 } or (state == 'nearMore' or state == 'nearLess') and { 0.55, 0.45, 0.08 } or { 0.12, 0.1, 0.15 }
   c:SetFill(col[1], col[2], col[3], 1)
   c.a:SetText(text or '')
   c.b:SetText(sub or '')
 end
+local RIGHT, WRONG = 'correct', 'wrong'     -- said in words too, not by the colour alone
 local MORE = { row = 'lower down', col = 'more right', ranks = 'more' }
 local LESS = { row = 'higher up', col = 'more left', ranks = 'fewer' }
 
@@ -173,7 +194,7 @@ function G:refresh()
   self.dailyBtn:SetStyle(daily and 'gold' or 'normal')
   self.practiceBtn:SetStyle((s and not daily) and 'gold' or 'normal')
   self.title:SetText(daily and ('Warlockle #' .. W.number(s.day)) or 'Warlockle - practice')
-  self.sub:SetText('Guess the talent in ' .. W.MAX .. ' tries. Green = right, yellow = one off.')
+  self.sub:SetText('Guess the talent in ' .. W.MAX .. ' tries. Green = correct, yellow = one off, dark = wrong or further away.')
   for key, b in pairs(self.icons) do
     local g = s and self:guessed(key)
     b.icon:SetDesaturated(g); b.veil:SetShown(g)
@@ -195,22 +216,22 @@ function G:refresh()
       paintCell(cells[1], key == s.target and 'same' or 'none', t and t.name or 'An old talent', '')
       if not cmp then for i = 2, #cells do paintCell(cells[i], 'none', '', '') end
       else
-        paintCell(cells[2], cmp.tree, W.TREE_NAME[t.tree]:sub(1, 5) .. (W.TREE_NAME[t.tree]:len() > 5 and '.' or ''), '')
-        local function arrow(field, state) if state == 'same' then return '' end; return (state == 'more' or state == 'nearMore') and MORE[field] or LESS[field] end
+        paintCell(cells[2], cmp.tree, W.TREE_NAME[t.tree]:sub(1, 5) .. (W.TREE_NAME[t.tree]:len() > 5 and '.' or ''), cmp.tree == 'same' and RIGHT or WRONG)
+        local function arrow(field, state) if state == 'same' then return RIGHT end; return (state == 'more' or state == 'nearMore') and MORE[field] or LESS[field] end
         paintCell(cells[3], cmp.row, tostring(t.row + 1), arrow('row', cmp.row))
         paintCell(cells[4], cmp.col, tostring(t.col + 1), arrow('col', cmp.col))
         paintCell(cells[5], cmp.ranks, tostring(t.ranks), arrow('ranks', cmp.ranks))
-        paintCell(cells[6], cmp.req, t.req and 'Yes' or 'No', '')
+        paintCell(cells[6], cmp.req, t.req and 'Yes' or 'No', cmp.req == 'same' and RIGHT or WRONG)
       end
     end
   end
   local misses = s and #s.guesses - (s.won and 1 or 0) or 0
   if s and (misses >= W.HINT_AFTER or s.done) then
     self.hintTitle:SetText(s.done and 'The talent says:' or 'Hint - the talent says:')
-    self.hint:SetText(s.done and (A.TALENTS[s.target] and A.TALENTS[s.target].text or '') or W.hint(s.target))
+    self:setHint(s.done and W.clean(A.TALENTS[s.target] and A.TALENTS[s.target].text) or W.hint(s.target))
   else
     self.hintTitle:SetText('Hint')
-    self.hint:SetText('After ' .. W.HINT_AFTER .. ' misses you get the talent\'s own text, its name hidden.')
+    self:setHint('After ' .. W.HINT_AFTER .. ' misses you get the talent\'s own text, its name hidden.')
   end
   if s and s.done then
     local t = A.TALENTS[s.target]
@@ -292,7 +313,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Guess the talent of the day in ' .. W.MAX .. ' tries.|r Click a talent in the list (A to Z) to guess it.',
     ' ',
-    'Each guess shows how close it is: the same tree (green), its tier and column in the tree and its number of ranks (green = right, yellow = one off, with which way to go), and whether it needs another talent first.',
+    'Each guess shows how close it is: the same tree (green), its tier and column in the tree and its number of ranks (green = correct, yellow = one off, dark = further away, with which way to go), and whether it needs another talent first.',
     ' ',
     'After ' .. W.HINT_AFTER .. ' misses you see the talent\'s own text with its name hidden.',
     ' ',

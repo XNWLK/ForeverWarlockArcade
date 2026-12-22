@@ -1,0 +1,17 @@
+{
+  "name": "Forever Warlock Arcade",
+  "short_name": "Warlock Arcade",
+  "description": "Little Warlock games for WoW: Forever fans.",
+  "lang": "en",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#050309",
+  "theme_color": "#050309",
+  "icons": [
+    { "src": "../art/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../art/icon-400.png", "sizes": "400x400", "type": "image/png" },
+    { "src": "../art/logo.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

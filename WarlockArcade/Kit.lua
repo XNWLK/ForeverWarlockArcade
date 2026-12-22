@@ -150,6 +150,12 @@ function K.button(parent, w, h, label, onClick, style, size)
   b.hl:SetAllPoints()
   b.hl:SetVertexColor(1, 1, 1, 0.07)
   b.hl:Hide()
+  -- darker while pressed (not the fill's own alpha: on a gradient the game may turn that white)
+  b.press = K.shape(b, 'BORDER', 'rr' .. b.radius, 1)
+  b.press:SetAllPoints()
+  b.press:SetVertexColor(0, 0, 0, 0.25)
+  b.press:Hide()
+  b:SetMotionScriptsWhileDisabled(true)   -- a disabled button still shows its tooltip
   b.SetLabel = function(self, t) self.label:SetText(t) end
   b.SetStyle = K.styleButton
   b:SetStyle(style or 'normal')
@@ -163,8 +169,8 @@ function K.button(parent, w, h, label, onClick, style, size)
     K.tween(self.glow, 0.18, function(f) self.glow:SetAlpha(a * (1 - f)) end)
     if self.tipFn then GameTooltip:Hide() end
   end)
-  b:SetScript('OnMouseDown', function(self) if self:IsEnabled() then self.label:SetPoint('CENTER', 0, -1); self.bg:SetAlpha(0.8) end end)
-  b:SetScript('OnMouseUp', function(self) self.label:SetPoint('CENTER', 0, 0); self.bg:SetAlpha(1) end)
+  b:SetScript('OnMouseDown', function(self) if self:IsEnabled() then self.label:SetPoint('CENTER', 0, -1); self.press:Show() end end)
+  b:SetScript('OnMouseUp', function(self) self.label:SetPoint('CENTER', 0, 0); self.press:Hide() end)
   b:SetScript('OnEnable', function(self) self:SetStyle(self.style) end)
   b:SetScript('OnDisable', function(self) self:SetStyle(self.style); self.hl:Hide(); self.glow:SetAlpha(0) end)
   if onClick then b:SetScript('OnClick', function(self, button) A.sound('click'); onClick(self, button) end) end
@@ -177,7 +183,9 @@ function K.styleButton(b, style)
   local m = on and 1 or 0.45
   b:SetFill(s[1][1] * m, s[1][2] * m, s[1][3] * m, 1)
   b:SetBorderColor(s[2][1] * m, s[2][2] * m, s[2][3] * m, on and 0.9 or 0.5)
-  b.glow:SetVertexColor(s[2][1], s[2][2], s[2][3], 1)
+  -- in the game the colour's alpha and SetAlpha are one number: the glow keeps the one it has
+  local a = b.glow:GetAlpha()
+  b.glow:SetVertexColor(s[2][1], s[2][2], s[2][3], 1); b.glow:SetAlpha(a)
   local t = on and s[3] or K.C.faint
   b.label:SetTextColor(t[1], t[2], t[3], 1)
 end
@@ -185,6 +193,8 @@ end
 -- ---- motion: small tweens, run by the arcade window every frame (K.tick) ----
 -- K.tween(key, seconds, fn(f, raw), done): fn gets 0..1 eased (and the plain 0..1); a new tween with the same key
 -- replaces the old one
+-- A player who asked for less motion (a setting of the browser) gets no fading panels, tiles or drifting embers.
+K.calm = A.page and A.page.calm or false
 K.tweens = {}
 local function ease(f) return 1 - (1 - f) * (1 - f) * (1 - f) end
 function K.tween(key, dur, fn, done)
@@ -208,7 +218,7 @@ function K.tick(dt)
     end
   end
 end
-function K.fadeIn(f, dur) K.tween(f, dur or 0.15, function(x) f:SetAlpha(x) end) end
+function K.fadeIn(f, dur) if K.calm then f:SetAlpha(1); return end; K.tween(f, dur or 0.15, function(x) f:SetAlpha(x) end) end
 
 function K.spellTexture(id)
   local t = id and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)

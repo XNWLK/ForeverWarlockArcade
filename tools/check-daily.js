@@ -3,10 +3,11 @@
 // in other orders and table.sort fed its list back to front - always the same puzzle. Crack codes against exact
 // arithmetic and against stored ones. Saved days: an older version's (its browser numbers made other puzzles), this
 // version's, and both after the sim's data changed the same day - a finished day stays finished and counts once, a
-// started one goes on only when it is still today's puzzle. Streaks end when a day is skipped.
+// started one goes on only when it is still today's puzzle; Connections days saved by v0.2.37, whose boards could have a
+// second fair answer. Streaks end when a day is skipped.
 //   node tools/check-daily.js [part]   (the parts are in PARTS; without one: all of them, four at a time)
 const { boot } = require('./host.js');
-const PART = process.argv[2], PARTS = ['saves1', 'saves2', 'saves3', 'same1', 'same2', 'day', 'streaks'];
+const PART = process.argv[2], PARTS = ['saves1', 'saves2', 'saves3', 'v237', 'same1', 'same2', 'day', 'streaks'];
 if (!PART) {
   // four at a time, each in its own process
   const todo = PARTS.slice(); let running = 0, code = 0;
@@ -269,6 +270,40 @@ for (const [version, make] of [['older version', oldSave], ['this version', newS
 }
 console.log('saved days: ' + done + ' of ' + kinds + ' kinds, ' + GAMES.length + ' games each');
 
+}
+// ---- Connections days saved by v0.2.37: some boards had near misses on them and are other ones now ----
+if (PART === 'v237') {
+  const Q = l => '{' + l.map(x => JSON.stringify(x)).join(',') + '}';
+  const G237 = {
+    // Drain Soul next to "Spells that tick on the target": this day has a new board
+    20800: [['demons', 'Demons you can summon', 1, ['Imp', 'Felhunter', 'Succubus', 'Voidwalker']], ['dots', 'Spells that tick on the target', 2, ['Corruption', 'Bane of Agony', 'Immolate', 'Bane of Doom']],
+      ['rank5', 'Talents with 5 ranks', 3, ['Suppression', 'Master Demonologist', 'Shadow and Flame', 'Shadow Mastery']], ['soul', '"Soul" in the name', 4, ['Drain Soul', 'Soul Siphon', 'Soul Link', 'Soul Harvesting']]],
+    // nothing to change: this day's board is the same
+    20802: [['demoTal', 'Demonology talents', 1, ['Demonic Energies', 'Fel Vitality', 'Improved Felhunter', 'Demonic Pact']], ['channel', 'Channelled spells', 2, ['Wrack', 'Drain Life', 'Drain Soul', 'Rain of Fire']],
+      ['rank5', 'Talents with 5 ranks', 3, ['Suppression', 'Ruin', 'Molten Skin', 'Malevolence']], ['baneName', '"Bane" in the name', 4, ['Bane of Agony', 'Bane of Doom', 'Bane of Havoc', 'Improved Bane of Agony']]],
+  };
+  const save = (day, how) => {
+    const g = G237[day], done = how !== 'progress', solved = how === 'won' ? '{1,2,3,4}' : '{1}';
+    return { 'saved:WarlockArcade': 'WarlockArcadeDB = {games={connections={daily={day=' + day + ',s={seed=1,groups={' + g.map(x => '{cat=' + JSON.stringify(x[0]) + ',label=' + JSON.stringify(x[1]) + ',diff=' + x[2] + ',items=' + Q(x[3]) + '}').join(',') +
+      '},board=' + Q([].concat(...g.map(x => x[3])).sort()) + ',solved=' + solved + ',mistakes=' + (how === 'lost' ? 4 : 1) + ',tries={"a"},done=' + done + ',won=' + (how === 'won') + '}},' + (done ? 'lastDay=' + day + ',played=1,streak=' + (how === 'won' ? '1,won=1,bestStreak=1' : 0) : '') + '}}}' };
+  };
+  for (const day of [20800, 20802]) for (const how of ['progress', 'won', 'lost']) {
+    const where = 'Connections ' + day + ' saved by v0.2.37 (' + how + ')';
+    const fresh = start(), h = start(save(day, how));
+    fresh.call('DAY', day); h.call('DAY', day);
+    const today = String(fresh.call('OPEN', 'connections')), saved = String(h.call('STATE', 'connections')), counts = String(h.call('COUNTS', 'connections'));
+    const now = String(h.call('OPEN', 'connections'));
+    if (how !== 'progress') {
+      if (now !== saved) bad(where + ': the finished puzzle changed');
+      if (String(h.call('COUNTS', 'connections')) !== counts) bad(where + ': counted again');
+    } else if (day === 20802) { if (now !== saved) bad(where + ': the progress is gone although the board is the same'); }
+    else if (now === saved) bad(where + ': goes on with a board that has a second answer');
+    else if (now !== today) bad(where + ': not today\'s puzzle');
+    if (how === 'progress') { h.call('WIN', 'connections'); if (h.call('COUNT', 'connections', 'played') !== '1' || h.call('DONE', 'connections') !== 'true true') bad(where + ': cannot be finished'); }
+    const err = errorsOf(h);
+    if (err) bad(where + ': ' + err);
+  }
+  console.log('Connections days of v0.2.37: 6');
 }
 // ---- a daily left open past the change of day ----
 if (PART === 'day') for (const k of GAMES) {

@@ -35,7 +35,15 @@
     return { w: Math.ceil(Math.max(0, ...lines)), h: Math.ceil(lines.length * lh), lines: lines.length };
   }
 
+  // a texture path -> its picture, worked out once per path
+  const urls = new Map();
+  let pictures = {};   // the small pictures that came with the pack (tools/stamp.js), by name
   function texUrl(path) {
+    let t = urls.get(path);
+    if (t === undefined) urls.set(path, t = findUrl(path));
+    return t;
+  }
+  function findUrl(path) {
     const icons = window.ARCADE_ICONS || {};
     if (!path) return null;
     if (/^(spell|item):/.test(path)) return { url: icons[path] || icons.unknown, mask: false };
@@ -45,7 +53,8 @@
       // the rounded shapes (see tools/gen-media.js): drawn as CSS boxes with the same corner radius
       const f = /^rr(\d+)$/.exec(m[2]), l = /^rl(\d+)_(\d+)$/.exec(m[2]);
       const shape = f ? { kind: 'fill', r: +f[1] } : l ? { kind: 'line', r: +l[1], w: +l[2] } : m[2] === 'shadow' ? { kind: 'shadow', r: 8 } : null;
-      return { url: 'web/media/' + m[2].replace(/\\/g, '/') + '.png', mask: true, shape };
+      const name = m[2].replace(/\\/g, '/');
+      return { url: pictures[name] || 'web/media/' + name + '.png', mask: true, shape };
     }
     if (/WHITE8X8$/i.test(p)) return { url: null, mask: false, white: true };
     const icon = /^Interface\\Icons\\(.+)$/i.exec(p);
@@ -53,7 +62,11 @@
     return { url: icons.unknown, mask: false };
   }
 
+  const FONT_WAIT = 1500;   // ms from opening the page: the start waits no longer for the fonts
+  // opts: addon, version, pack (web/pack.js: { files, media }; without it every file is read on its own)
   function start(opts) {
+    if (opts.pack) { pictures = opts.pack.media || {}; urls.clear(); }
+    const matches = q => !!window.matchMedia && window.matchMedia(q).matches;
     const stage = document.getElementById('stage');
     const ui = document.createElement('div'); ui.className = 'wow-ui'; stage.appendChild(ui);
     const bars = document.createElement('div'); bars.className = 'wow-bars'; document.body.appendChild(bars);
@@ -62,7 +75,7 @@
     const noteBtn = document.createElement('button'); noteBar.appendChild(noteBtn);
     const errBar = document.createElement('div'); errBar.className = 'wow-error'; bars.appendChild(errBar);
     const tipEl = document.createElement('div'); tipEl.className = 'wow-tip'; ui.appendChild(tipEl);
-    const t0 = performance.now();
+    const t0 = performance.now(), root = document.documentElement || {};
     let audio = null;
     const host = new WowHost({
       fengari: window.fengari,
@@ -76,6 +89,9 @@
       sound: id => { if (window.WowSound) { audio = audio || WowSound.init(); if (audio) WowSound.play(audio, id); } },
       soundFile: () => {},
       meta: {},
+      page: { touch: matches('(hover: none) and (pointer: coarse)'), calm: matches('(prefers-reduced-motion: reduce)'),
+        canFull: !!(root.requestFullscreen || root.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled) && !matches('(display-mode: standalone)') },
+      onPage: (what, v) => { if (what === 'full') toggleFull(); else if (what === 'live') stage.style.touchAction = v ? 'none' : 'pinch-zoom'; },
     });
     window.wowHost = host;
     // one line about the saved progress: something is wrong with it, or another tab has it
@@ -91,9 +107,20 @@
       noteBtn.onclick = () => { if (state === 'other') location.reload(); else noteBar.style.display = 'none'; };
       noteBar.style.display = text ? 'block' : 'none';
     }
-    let k = 1;
+    // the whole screen for the arcade; a phone is turned sideways with it, where the browser lets a page do that
+    const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+    function toggleFull() {
+      try {
+        const p = isFull() ? (document.exitFullscreen || document.webkitExitFullscreen).call(document) : (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+        if (p && p.then) p.then(() => isFull() && screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+      } catch (e) { /* the browser does not want to */ }
+    }
+    ['fullscreenchange', 'webkitfullscreenchange'].forEach(t => document.addEventListener(t, () => { host.o.page.full = isFull(); host.event('ARCADE_PAGE_FULL'); }));
+    let k = 1, fitted = '';
     function fit() {
       const vw = stage.clientWidth || window.innerWidth, vh = stage.clientHeight || window.innerHeight;
+      if (fitted === vw + 'x' + vh) return;
+      fitted = vw + 'x' + vh;
       k = vh / UI_HEIGHT;
       const w = vw / k;
       ui.style.width = w + 'px'; ui.style.height = UI_HEIGHT + 'px'; ui.style.transform = 'scale(' + k + ')';
@@ -179,7 +206,6 @@
           css(e, 'maskImage', ''); css(e, 'webkitMaskImage', '');
           const bright = Math.max(vc[0], vc[1], vc[2]);
           css(e, 'filter', (n.desat ? 'grayscale(1) ' : '') + (bright < 0.999 ? 'brightness(' + bright + ')' : ''));
-          if (vc[3] < 1) css(e, 'opacity', String(n.ealpha * vc[3]));
         }
         // rounded art is cut by the shape file; icons get the slight rounding the game's icons have
       } else if (n.kind === 'font') {
@@ -245,7 +271,10 @@
       drawTip();
     }
     // ---- input ----
-    let downId = 0, downBtn = null, downAt = null, dragging = false, touchHover = false;
+    // what each finger, or the mouse, holds down, by its pointerId (in the order they came): the object it pressed gets its
+    // release and its click, whatever the other fingers do
+    const presses = new Map();
+    let touched = false;
     const BTN = ['LeftButton', 'MiddleButton', 'RightButton'];
     function toUi(e) {
       const b = ui.getBoundingClientRect();
@@ -259,40 +288,50 @@
       ui.style.cursor = id && host.call('__webIsButton', id) ? 'pointer' : '';
     }
     ui.addEventListener('pointermove', e => {
+      const d = presses.get(e.pointerId), touch = e.pointerType === 'touch';
+      if (touch && presses.size > 1 && presses.keys().next().value !== e.pointerId) return;   // the cursor follows the finger that is down the longest
       const p = toUi(e); host.cursor = p;
-      if (downId && downAt && !dragging && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 5) {
-        const n = host.node(downId);
-        if (n && n.drag) { dragging = true; host.script(downId, 'OnDragStart', downBtn); }
+      if (d && d.id && d.first && !d.dragging && Math.hypot(p.x - d.at.x, p.y - d.at.y) > 5) {
+        const n = host.node(d.id);
+        if (n && n.drag) { d.dragging = true; host.script(d.id, 'OnDragStart', d.btn); }
       }
-      if (e.pointerType !== 'touch') setHover(host.hitTest(p.x, p.y));
+      if (!touch) setHover(host.hitTest(p.x, p.y));
     });
     ui.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') setHover(0); });
     ui.addEventListener('pointerdown', e => {
+      const touch = e.pointerType === 'touch';
       host.setAway(false);
+      if (touch && !touched) { touched = true; host.event('ARCADE_TOUCH'); }
+      release(e.pointerId);   // its release got lost
       const p = toUi(e); host.cursor = p;
       const id = host.hitTest(p.x, p.y);
-      if (e.pointerType === 'touch') { setHover(id); touchHover = true; }
-      downId = id; downBtn = BTN[e.button] || 'LeftButton'; downAt = p; dragging = false;
-      if (id) { host.script(id, 'OnMouseDown', downBtn); e.preventDefault(); }
+      if (touch) setHover(id);
+      const d = { id, btn: BTN[e.button] || 'LeftButton', at: p, touch, first: !presses.size, dragging: false };
+      presses.set(e.pointerId, d);
+      if (id) { host.script(id, 'OnMouseDown', d.btn); e.preventDefault(); }
       audioUnlock();
     });
-    window.addEventListener('pointerup', e => {
-      const p = toUi(e); host.cursor = p;
-      const id = downId; downId = 0;
-      if (!id) return;
-      host.script(id, 'OnMouseUp', downBtn);
-      if (dragging) { host.script(id, 'OnDragStop'); dragging = false; }
-      else if (host.hitTest(p.x, p.y) === id) host.script(id, 'OnClick', downBtn);
-      if (touchHover) { setHover(0); touchHover = false; }
-    });
-    // the browser took the touch over (a scroll, a long press), or the page lost focus: nothing is pressed any more
-    function releaseMouse() {
-      const id = downId; downId = 0;
-      if (id) { host.script(id, 'OnMouseUp', downBtn); if (dragging) host.script(id, 'OnDragStop'); }
-      dragging = false;
-      if (touchHover) { setHover(0); touchHover = false; }
+    window.addEventListener('pointerup', e => { if (presses.has(e.pointerId)) release(e.pointerId, toUi(e)); });
+    // let go at p. Without p the browser took the touch over (a zoom, a long press) or the page lost focus: no click
+    function release(pointer, p) {
+      const d = presses.get(pointer);
+      if (!d) return;
+      presses.delete(pointer);
+      if (p) host.cursor = p;
+      else if (d.id) {   // taken away: the game lets go without acting (OnPause), and a swipe ends where it began
+        host.cursor = d.at;
+        host.event('ARCADE_PRESS_LOST');
+      }
+      if (d.id) {
+        host.script(d.id, 'OnMouseUp', d.btn);
+        if (d.dragging) host.script(d.id, 'OnDragStop');
+        else if (p && host.hitTest(p.x, p.y) === d.id) host.script(d.id, 'OnClick', d.btn);
+      }
+      // a finger hovers only while it is down; another finger's button stays lit
+      if (d.touch && host.hover === d.id && ![...presses.values()].some(o => o.id === d.id)) setHover(0);
     }
-    window.addEventListener('pointercancel', releaseMouse);
+    const releaseMouse = () => [...presses.keys()].forEach(id => release(id));
+    window.addEventListener('pointercancel', e => release(e.pointerId));
     ui.addEventListener('contextmenu', e => e.preventDefault());
     ui.addEventListener('wheel', e => {
       const p = toUi(e);
@@ -340,7 +379,15 @@
     function audioUnlock() { if (window.WowSound && !audio) audio = WowSound.init(); }
     // ---- start ----
     const v = '?v=' + (opts.version || Date.now());
-    fetch(opts.addon + '/' + opts.addon + '.toc' + v).then(r => r.text()).then(toc => {
+    const get = f => {
+      if (opts.pack && opts.pack.files[f] !== undefined) return Promise.resolve(opts.pack.files[f]);
+      return fetch(f + v).then(r => { if (!r.ok) throw new Error(f + ': ' + r.status); return r.text(); });
+    };
+    // texts are measured with the real fonts: wait for them, but not long
+    const fonts = window.ARCADE_FONTS || (document.fonts && document.fonts.ready) || Promise.resolve();
+    const fontsOrTime = Promise.race([fonts, new Promise(done => setTimeout(done, Math.max(0, FONT_WAIT - performance.now())))]);
+    const measureAgain = () => { for (const n of host.nodes.values()) { n.mkey = null; n.v++; } host.touch(); };
+    Promise.all([get(opts.addon + '/' + opts.addon + '.toc'), get('web/wow.lua')]).then(([toc, wowLua]) => {
       const lines = toc.replace(/\r/g, '').split('\n');
       const meta = {}; const files = [];
       lines.forEach(l => {
@@ -351,16 +398,16 @@
       host.o.meta = meta;
       const saved = (meta.SavedVariables || '').split(',').map(s => s.trim()).filter(Boolean)
         .concat((meta.SavedVariablesPerCharacter || '').split(',').map(s => s.trim()).filter(Boolean));
-      return Promise.all(files.map(f => fetch(opts.addon + '/' + f.replace(/\\/g, '/') + v).then(r => { if (!r.ok) throw new Error(f + ': ' + r.status); return r.text(); })))
-        .then(srcs => fetch('web/wow.lua' + v).then(r => r.text()).then(wowLua => {
+      return Promise.all(files.map(f => get(opts.addon + '/' + f.replace(/\\/g, '/'))).concat(fontsOrTime))
+        .then(srcs => {
           const map = { 'web/wow.lua': wowLua };
           files.forEach((f, i) => { map[opts.addon + '/' + f.replace(/\\/g, '/')] = srcs[i]; });
           fit();
           host.run('WOW_WEB = true', '=web');
           host.boot(opts.addon, files, saved, p => map[p]);
           window.addEventListener('resize', fit);
-          const fonts = document.fonts && document.fonts.ready;
-          if (fonts) fonts.then(() => { for (const n of host.nodes.values()) { n.mkey = null; n.v++; } host.touch(); });
+          if (window.ResizeObserver) new ResizeObserver(fit).observe(stage);   // the footer going, a phone's address bar
+          fonts.then(measureAgain, () => {});   // later than FONT_WAIT
           let last = performance.now();
           // one game frame: OnUpdate, then drawing. requestAnimationFrame stops in a hidden tab, so a slow timer keeps
           // the arcade going there (timers and the end of an animation still happen)
@@ -383,7 +430,7 @@
           window.addEventListener('storage', e => { if (e.key === opts.addon + ':saved:' + opts.addon) host.checkStored(); });
           setInterval(save, 15000);
           document.body.classList.add('ready');
-        }));
+        });
     }).catch(err => { errBar.textContent = 'Could not load the arcade: ' + err.message; errBar.style.display = 'block'; });
   }
   window.WowDom = { start, measure };

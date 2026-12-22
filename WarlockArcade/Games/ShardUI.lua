@@ -12,6 +12,8 @@ local MAIN_X, MAIN_W = 228, 724   -- the play area right of the sidebar
 local HAND_Y = -372               -- top of the hand row
 local PLAY_Y = -196               -- top of the row where played cards score
 
+local SHOP_NOTE = 'Click a talent at the top to sell or move it: they work from left to right. Grimoires level up a poker hand as soon as you buy them.'
+
 local function cardIcon(c)
   if R.isDemon(c) then return A.PETS[R.DEMON[c.rank]].spell end
   return A.SPELLS[R.SUITS[c.suit].key].id
@@ -37,6 +39,8 @@ function G.create(parent)
   if g.db.run then
     g.run = g.db.run
     g:relink()
+    R.outOfCards(g.run)     -- v0.2.37 left such a run standing
+    if g.run.phase == 'over' or g.run.phase == 'victory' then g:bank() end     -- left before its last hand was played out
   end
   return g
 end
@@ -141,26 +145,29 @@ function G:buildTop()
   -- the button under a picked talent / consumable: sell or use
   self.slotAction = K.button(f, CW, 22, 'Sell', function() self:slotActionClick() end, 'gold', 11)
   self.slotAction2 = K.button(f, CW, 22, 'Use', function() self:slotUseClick() end, 'blue', 11)
-  self.slotAction:Hide(); self.slotAction2:Hide()
+  self.slotLeft = K.button(f, 22, 22, '<', function() self:moveTalent(-1) end, 'normal', 11)
+  self.slotRight = K.button(f, 22, 22, '>', function() self:moveTalent(1) end, 'normal', 11)
+  self.slotLeft:SetPoint('RIGHT', self.slotAction, 'LEFT', -3, 0); self.slotRight:SetPoint('LEFT', self.slotAction, 'RIGHT', 3, 0)
+  for _, b in ipairs({ self.slotAction, self.slotAction2, self.slotLeft, self.slotRight }) do b:Hide() end
 end
 
 -- a talent / consumable / shop card
 function G:makeSlot(parent, kind, i)
   local s = K.box(parent, CW, CH, { 0.08, 0.06, 0.1 }, C.line, 1, 'Button')
   s.kind, s.i = kind, i
-  s.empty = K.text(s, 10, C.faint, 'CENTER')
+  s.empty = K.text(s, 11, C.faint, 'CENTER')
   s.empty:SetPoint('CENTER')
   s.icon = s:CreateTexture(nil, 'ARTWORK')
   s.icon:SetSize(46, 46)
   s.icon:SetPoint('TOP', 0, -10)
   s.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  s.name = K.text(s, 10, C.text, 'CENTER')
+  s.name = K.text(s, 11, C.text, 'CENTER', K.FONT_NUM)
   s.name:SetPoint('TOPLEFT', 3, -62); s.name:SetPoint('TOPRIGHT', -3, -62)
   s.name:SetWordWrap(true); s.name:SetJustifyV('TOP')
   s.big = K.text(s, 13, C.text, 'CENTER')
   s.big:SetPoint('TOPLEFT', 4, -30); s.big:SetPoint('TOPRIGHT', -4, -30)
   s.big:SetWordWrap(true)
-  s.pick = K.rect(s, 'OVERLAY', C.gold, 0, 1)
+  s.pick = K.rect(s, 'OVERLAY', C.gold, 1, 1); s.pick:SetAlpha(0)
   s.pick:SetPoint('BOTTOMLEFT', 0, 0); s.pick:SetPoint('BOTTOMRIGHT', 0, 0); s.pick:SetHeight(3)
   s:SetScript('OnEnter', function(b) self:slotTip(b) end)
   s:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -186,7 +193,7 @@ function G:buildHandArea()
   self.sortSuit:SetPoint('TOPLEFT', self.sortRank, 'TOPRIGHT', 8, 0)
   self.discard = K.button(f, bw, 40, 'Discard', function() self:discardSelected() end, 'red', 15)
   self.discard:SetPoint('TOPLEFT', self.sortSuit, 'TOPRIGHT', 30, 4)
-  self.play.tipFn = function() return { 'Play hand', 'Play the selected cards (1 to 5). Keys: Enter or Space.' } end
+  self.play.tipFn = function() return { 'Play hand', 'Play the selected cards (1 to 5). They score in the order you clicked them. Keys: Enter or Space.' } end
   self.discard.tipFn = function() return { 'Discard', 'Throw the selected cards away and draw new ones. Key: D' } end
   self.cardPool = {}
 end
@@ -215,13 +222,19 @@ function G:makeCard()
   c.suitIcon:SetSize(12, 12)
   c.suitIcon:SetPoint('TOPLEFT', 5, -27)
   c.suitIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  c.suit = K.text(c, 9, C.text, 'LEFT')
-  c.suit:SetPoint('BOTTOMLEFT', 5, 5)
+  c.suit = K.text(c, 11, C.text, 'LEFT', K.FONT_NUM)
+  c.suit:SetPoint('BOTTOMLEFT', 4, 4)
   c.suit:SetShadowOffset(0, 0)
   c.badge = K.box(c, 34, 15, C.chips, { 0, 0, 0 }, 1)
   c.badge:SetPoint('TOPRIGHT', -3, -3)
-  c.badgeText = K.text(c.badge, 10, { 1, 1, 1 }, 'CENTER', K.FONT_NUM)
+  c.badgeText = K.text(c.badge, 11, { 1, 1, 1 }, 'CENTER', K.FONT_NUM)
   c.badgeText:SetPoint('CENTER')
+  -- its place in the order the cards were clicked in, which is the order they score in
+  c.order = K.box(c, 18, 15, dark(C.gold, 0.35), C.gold, 1)
+  c.order:SetPoint('BOTTOM', 0, 17)
+  c.orderText = K.text(c.order, 11, C.gold, 'CENTER', K.FONT_NUM)
+  c.orderText:SetPoint('CENTER')
+  c.order:Hide()
   c.veil = K.rect(c, 'OVERLAY', { 0.55, 0, 0 }, 0.45, 2)
   c.veil:SetPoint('TOPLEFT', 2, -2); c.veil:SetPoint('BOTTOMRIGHT', -2, 2)
   c.veilText = K.text(c, 30, { 1, 0.25, 0.2 }, 'CENTER', K.FONT_NUM, 'OUTLINE')
@@ -273,6 +286,7 @@ function G:paintCard(fr)
   else fr.badge:Hide() end
   local deb = self.run and self.run.blind and R.debuffed(self.run.blind, card)
   fr.veil:SetShown(deb and true or false); fr.veilText:SetShown(deb and true or false)
+  fr.order:Hide()     -- layoutHand shows it again on the selected ones
 end
 
 function G:buildPanels()
@@ -332,7 +346,6 @@ function G:buildPanels()
   shop.note = K.text(shop, 12, C.dim, 'CENTER')
   shop.note:SetPoint('BOTTOMLEFT', 20, 18); shop.note:SetPoint('BOTTOMRIGHT', -20, 18)
   shop.note:SetWordWrap(true)
-  shop.note:SetText('Click a talent at the top to sell it. Grimoires level up a poker hand as soon as you buy them.')
   self.shopPanel = shop
   -- cash out
   local cash = panel(420, 300, 35)
@@ -391,7 +404,23 @@ end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:OnPause() self.seq:finish() end
 
+-- keeps what the run was good for so far: its ante and best hand, and a win (once). After every hand, so that it counts
+-- whatever comes next: the cash-out, a new run or a reload
+function G:bank()
+  local run = self.run
+  if not run or run.stats.hands == 0 then return end
+  local best = self.db.best or {}
+  best.ante = max(best.ante or 0, run.ante)
+  best.damage = max(best.damage or 0, run.stats.best)
+  self.db.best = best
+  if run.won and run.counted == false then run.counted = true; self.db.wins = (self.db.wins or 0) + 1 end
+end
+
 function G:newRun()
+  self:bank()
+  -- also in the middle of a hand or with the cash-out open: nothing of the old run stays on the screen
+  self.cash, self.shownScore, self.flying = nil, nil, nil
+  for _, p in ipairs({ self.cashPanel, self.confirmPanel, self.levelPanel }) do p:Hide() end
   for id in pairs(self.cards) do self:releaseCard(id) end
   self.seq:clear()
   self.pop:clear()
@@ -432,7 +461,7 @@ function G:refresh(snap)
   if ph == 'over' or ph == 'victory' then self:refreshOver() end
   if inBlind then self:layoutHand(snap) else for id in pairs(self.cards) do self:releaseCard(id) end end
   self:refreshButtons()
-  self.message:SetText(inBlind and (next(self.selected) and '' or 'Select up to 5 cards, then play them or discard them') or '')
+  self.message:SetText(inBlind and (next(self.selected) and '' or 'Select up to 5 cards - they score in the order you click them') or '')
 end
 
 function G:refreshSidebar()
@@ -459,7 +488,7 @@ function G:refreshSidebar()
   S.hands.num:SetText(b and b.hands or '-')
   S.discards.num:SetText(b and b.discards or '-')
   S.gold.num:SetText((run.gold - (self.cash and self.cash.total or 0)) .. 'g')
-  S.ante.num:SetText(run.ante .. ' / 8')
+  S.ante.num:SetText(run.ante .. (run.ante <= 8 and ' / 8' or ''))     -- endless after 8
   S.speed:SetLabel('Speed ' .. self.speed .. 'x')
   S.deck:SetText('Deck: ' .. (b and #b.pile or #run.deck) .. ' / ' .. #run.deck .. ' cards')
   if not self:busy() then self:previewHand() end
@@ -481,7 +510,7 @@ end
 
 function G:refreshSlots()
   local run = self.run
-  self.talentLabel:SetText('Talents ' .. #run.talents .. ' / ' .. run.maxTalents)
+  self.talentLabel:SetText('Talents ' .. #run.talents .. ' / ' .. run.maxTalents .. (#run.talents > 1 and '  -  they work from left to right' or ''))
   self.itemLabel:SetText('Consumables ' .. #run.items .. ' / ' .. run.maxItems)
   for i, s in ipairs(self.talentSlots) do self:paintSlot(s, run.talents[i] and { talent = run.talents[i] } or nil) end
   for i, s in ipairs(self.itemSlots) do self:paintSlot(s, run.items[i] and { item = run.items[i].key } or nil) end
@@ -528,8 +557,8 @@ function G:slotTip(s)
   if c.talent then
     local d, info = R.TALENTS[c.talent], A.TALENTS[c.talent]
     lines = { { (info and info.name or c.talent) .. (d.rarity == 2 and '  |cff8cf060Uncommon|r' or '  |cff60a0ffCommon|r'), { 1, 1, 1 } }, { d.desc, { 1, 1, 1 } } }
-    if info and info.text then lines[#lines + 1] = { 'In WoW: ' .. info.text, C.gold } end
-    if s.kind == 'talent' then lines[#lines + 1] = { 'Sells for ' .. R.sellValue(self.run, c.talent) .. ' gold - click to sell', C.dim } end
+    if info and info.text then lines[#lines + 1] = { 'In WoW: ' .. A.WarlockleRules.clean(info.text, true), C.gold } end
+    if s.kind == 'talent' then lines[#lines + 1] = { 'Click it, then Sell (+' .. R.sellValue(self.run, c.talent) .. ' gold) or move it with < and >', C.dim } end
   elseif c.item then
     local d, info = R.ITEMS[c.item], A.CONSUMABLES[c.item]
     lines = { { d.name, { 1, 1, 1 } }, { d.desc, { 1, 1, 1 } } }
@@ -554,7 +583,7 @@ end
 function G:placeSlotAction()
   local p = self.picked
   local a, u = self.slotAction, self.slotAction2
-  a:Hide(); u:Hide()
+  a:Hide(); u:Hide(); self.slotLeft:Hide(); self.slotRight:Hide()
   if not p then return end
   local list = p.kind == 'talent' and self.run.talents or self.run.items
   if not list[p.i] then self.picked = nil; return end
@@ -564,7 +593,10 @@ function G:placeSlotAction()
   a:SetLabel('Sell +' .. value .. 'g')
   a:SetFrameLevel(self.f:GetFrameLevel() + 45)
   a:Show()
-  if p.kind == 'item' then
+  if p.kind == 'talent' then
+    for _, b in ipairs({ self.slotLeft, self.slotRight }) do b:SetFrameLevel(self.f:GetFrameLevel() + 45) end
+    self.slotLeft:SetShown(p.i > 1); self.slotRight:SetShown(p.i < #list)
+  else
     u:ClearAllPoints(); u:SetPoint('TOP', a, 'BOTTOM', 0, -3)
     u:SetFrameLevel(self.f:GetFrameLevel() + 45)
     u:Show()
@@ -577,6 +609,15 @@ function G:slotActionClick()
   self.picked = nil
   if v then A.sound('coin') end
   self:refresh()
+end
+function G:moveTalent(dir)
+  local p = self.picked
+  if not p or p.kind ~= 'talent' or self:busy() then return end
+  local to = R.moveTalent(self.run, p.i, dir)
+  if not to then return end
+  p.i = to
+  A.sound('card')
+  self:refreshSlots()
 end
 function G:slotUseClick()
   local p = self.picked
@@ -598,6 +639,8 @@ function G:layoutHand(snap)
   local keep = {}
   for _, c in ipairs(hand) do keep[c.id] = true end
   for id in pairs(self.cards) do if not keep[id] and not self.flying then self:releaseCard(id) end end
+  local place = {}
+  for i, c in ipairs(self:selectedCards()) do place[c.id] = i end
   local n = #hand
   local gap = min(CW + 10, (MAIN_W - 20 - CW) / max(1, n - 1))
   local total = (n - 1) * gap + CW
@@ -611,6 +654,7 @@ function G:layoutHand(snap)
     if snap or fr.fresh then fr.x, fr.y = fr.tx, fr.ty; fr.fresh = nil end
     fr.index = i
     self:paintCard(fr)
+    if place[c.id] then fr.orderText:SetText(tostring(place[c.id])); fr.order:Show() end
     self:placeCard(fr)
   end
 end
@@ -620,23 +664,29 @@ function G:placeCard(fr)
   fr:SetAlpha(fr.a)
 end
 
+-- the selected cards in the order they were clicked: they score in it
 function G:selectedCards()
-  local out = {}
+  local out, left = {}, {}
   if not self.run.blind then return out end
-  for _, c in ipairs(self.run.blind.hand) do if self.selected[c.id] then out[#out + 1] = c end end
+  for _, c in ipairs(self.run.blind.hand) do if self.selected[c.id] then left[c.id] = c end end
+  local function take(c) left[c.id] = nil; out[#out + 1] = c end
+  for _, id in ipairs(self.selOrder) do if left[id] then take(left[id]) end end
+  for _, c in ipairs(self.run.blind.hand) do if left[c.id] then take(c) end end
   return out
 end
+function G:unorder(id) for i = #self.selOrder, 1, -1 do if self.selOrder[i] == id then table.remove(self.selOrder, i) end end end
 function G:selectedIds() local t = {}; for _, c in ipairs(self:selectedCards()) do t[#t + 1] = c.id end; return t end
 
 function G:cardClick(fr, button)
   if self:busy() or self.run.phase ~= 'blind' or not fr.card then return end
   local id = fr.card.id
   if button == 'RightButton' then self.selected = {}; self:afterSelect(); return end
-  if self.selected[id] then self.selected[id] = nil
+  if self.selected[id] then self.selected[id] = nil; self:unorder(id)
   else
     local n = 0; for _ in pairs(self.selected) do n = n + 1 end
     if n >= 5 then self:say('Five cards at most', C.dim); return end
     self.selected[id] = true
+    self:unorder(id); self.selOrder[#self.selOrder + 1] = id
   end
   A.sound('select')
   self:afterSelect()
@@ -668,7 +718,7 @@ function G:cardTip(fr)
   if c.enh then local e = R.ENH[c.enh]; lines[#lines + 1] = { e.name .. ': ' .. e.text, e.color } end
   if self.run.blind and R.debuffed(self.run.blind, c) then lines[#lines + 1] = { self.run.blind.boss.spell .. ': scores nothing', C.bad } end
   local spell = A.SPELLS[s.key]
-  if spell and spell.text then lines[#lines + 1] = { 'In WoW: ' .. spell.text, C.gold } end
+  if spell and spell.text then lines[#lines + 1] = { 'In WoW: ' .. A.WarlockleRules.clean(spell.text, true), C.gold } end
   K.showTip(fr, lines, 'ANCHOR_TOP')
 end
 
@@ -707,7 +757,7 @@ function G:discardSelected()
   A.sound('card')
   for _, c in ipairs(res.gone) do
     local fr = self.cards[c.id]
-    if fr then fr.ty = fr.y - 50; fr.ta = 0 end
+    if fr then fr.ty = fr.y - 50; fr.ta = 0; fr.order:Hide() end
   end
   self.selected = {}
   self.flying = true
@@ -715,6 +765,7 @@ function G:discardSelected()
     self.flying = nil
     for _, c in ipairs(res.gone) do self:releaseCard(c.id) end
     for _, c in ipairs(res.drawn) do local fr = self:cardFrame(c); fr.x, fr.y, fr.a = MAIN_X + MAIN_W - CW, HAND_Y - 40, 0 end
+    if res.lost then self:endRun() end
     self:refresh()
   end)
   self:refreshButtons()
@@ -728,6 +779,7 @@ function G:playSelected()
   local cards = self:selectedCards()
   local report, why = R.play(run, ids)
   if not report then self:say(why, C.bad); return end
+  self:bank()
   self.shownScore = before
   self.selected = {}
   self.flying = true
@@ -743,6 +795,7 @@ function G:playSelected()
     fr.tx = x0 + (i - 1) * (CW + 10)
     fr.ty = PLAY_Y + (report.scoring[c.id] and 12 or 0)
     fr.ta = report.scoring[c.id] and 1 or 0.5
+    fr.order:Hide()
     fr:SetFrameLevel(self.f:GetFrameLevel() + 20 + i)
     pos[c.id] = fr
   end
@@ -823,25 +876,16 @@ function G:showCashout(cash)
   p.go:SetLabel('Collect +' .. cash.total .. 'g')
   p:Show()
   A.sound('coin')
-  local best = self.db.best or {}
-  best.ante = max(best.ante or 0, self.run.ante)
-  self.db.best = best
 end
 function G:collect()
   self.cashPanel:Hide()
   local cash = self.cash
   self.cash = nil
-  if cash and cash.victory then
-    self.db.wins = (self.db.wins or 0) + 1
-    self:endRun()
-  end
+  if cash and cash.victory then self:endRun() end
   self:refresh()
 end
 function G:endRun()
-  local best = self.db.best or {}
-  best.ante = max(best.ante or 0, self.run.ante)
-  best.damage = max(best.damage or 0, self.run.stats.best)
-  self.db.best = best
+  self:bank()
   A.sound(self.run.phase == 'victory' and 'win' or 'lose')
 end
 function G:keepGoing() R.keepGoing(self.run); self:refresh() end
@@ -868,6 +912,7 @@ end
 function G:refreshShop()
   local run, shop = self.run, self.shopPanel
   local o = run.shop
+  if self.noteOf ~= o then self.noteOf = o; shop.note:SetText(SHOP_NOTE) end     -- a new shop: the last one's message is old
   local function fill(s, content, price, sold)
     self:paintSlot(s, (not sold) and content or nil)
     s.price:SetText(sold and 'Sold' or (price .. 'g'))
@@ -892,6 +937,7 @@ function G:buy(kind, i)
   local ok, why = (kind == 'talent' and R.buyTalent or R.buyItem)(self.run, i)
   if not ok then self.shopPanel.note:SetText('|cffff6060' .. why .. '|r'); return end
   A.sound('coin')
+  self.shopPanel.note:SetText(SHOP_NOTE)
   if why == 'levelup' then
     local it = self.run.shop.items[i]
     self.shopPanel.note:SetText(R.HAND[it.hand].name .. ' is now level ' .. self.run.levels[it.hand] .. '.')
@@ -913,13 +959,13 @@ function G:refreshOver()
   p.title:SetText(won and 'Molten Core cleared!' or 'Wiped')
   local lines = {}
   if won then lines[#lines + 1] = 'Ragnaros is down. Keep going for endless antes, or start fresh.' end
-  if not won and run.blind then lines[#lines + 1] = run.blind.info.name .. ' had ' .. K.num(run.blind.info.health - run.blind.score) .. ' health left.' end
+  if not won and run.blind then lines[#lines + 1] = run.blind.info.name .. ' had ' .. K.num(run.blind.info.health - run.blind.score) .. ' health left.' .. (run.blind.hands > 0 and ' You are out of cards.' or '') end
   lines[#lines + 1] = 'Reached ante ' .. run.ante
   lines[#lines + 1] = 'Hands played: ' .. st.hands
   lines[#lines + 1] = 'Best hand: ' .. K.num(st.best) .. (st.bestHand and (' (' .. st.bestHand .. ')') or '')
   lines[#lines + 1] = 'Damage in total: ' .. K.num(st.damage)
   local b = self.db.best
-  if b then lines[#lines + 1] = '|cff9a8ab0Your best: ante ' .. (b.ante or 1) .. ', best hand ' .. K.num(b.damage or 0) .. (self.db.wins and (', ' .. self.db.wins .. ' wins') or '') .. '|r' end
+  if b then lines[#lines + 1] = '|cff9a8ab0Your best: ante ' .. (b.ante or 1) .. ', best hand ' .. K.num(b.damage or 0) .. (self.db.wins and (', ' .. self.db.wins .. (self.db.wins == 1 and ' win' or ' wins')) or '') .. '|r' end
   p.body:SetText(table.concat(lines, '|n'))
   p.keep:SetShown(won)
 end
@@ -1019,20 +1065,20 @@ A.RegisterGame({
   bestLine = function()
     local db = A.db('shard')
     if not db.best then return db.run and 'Run in progress' or 'Play' end
-    return 'Best: ante ' .. (db.best.ante or 1) .. ((db.wins or 0) > 0 and (' - ' .. db.wins .. ' wins') or '')
+    local wins = db.wins or 0
+    return wins > 0 and ('Ante ' .. (db.best.ante or 1) .. ', ' .. wins .. (wins == 1 and ' win' or ' wins')) or 'Best: ante ' .. (db.best.ante or 1)
   end,
   help = {
-    '|cffffd040Beat each blind before your hands run out.|r Each ante has a small blind, a big blind and a Molten Core boss; Ragnaros waits at ante 8.',
+    '|cffffd040Beat each blind before your hands run out.|r Each ante has a small blind, a big blind and a boss (Molten Core or Onyxia); Ragnaros waits at ante 8.',
     ' ',
-    'Select up to 5 cards and play them as a poker hand. The hand gives base |cff3a94ffChips|r and |cffff4d42Mult|r; every scoring card adds its rank in Chips (J, Q, K = 10, A = 11). Damage = Chips x Mult.',
+    'Play up to 5 cards as a poker hand. It gives base |cff3a94ffChips|r and |cffff4d42Mult|r; every scoring card adds its rank in Chips (J, Q, K = 10, A = 11). Damage = Chips x Mult.',
     ' ',
-    'The four suits are Shadow Bolt and Corruption (Shadow) and Immolate and Incinerate (Fire). J, Q and K are demons: Imp, Succubus and Voidwalker.',
+    '|cffffd040Order counts:|r cards score in the order you click them (the number on the card), talents work from left to right.',
     ' ',
-    'Every scored card can |cffffc040crit|r with the real spell crit chance of the Forever Warlock Sim\'s standard character (' .. K.dec(A.CHARACTER.critPct, 2) .. '%), for x' .. K.dec(A.CHARACTER.critMult, 2) .. ' its Chips.',
+    'Suits: Shadow Bolt and Corruption (Shadow), Immolate and Incinerate (Fire). J, Q and K are demons. Cards can |cffffc040crit|r (' .. K.dec(A.CHARACTER.critPct, 2) .. '%) for x' .. K.dec(A.CHARACTER.critMult, 2) .. ' Chips.',
     ' ',
-    'Win gold, then buy |cff8cf060talents|r (your jokers, up to 5), consumables and grimoires (level up a hand) in the shop. Interest: 1 gold per 5 you hold, up to 5.',
-    ' ',
-    'Keys: 1-9 pick cards, Enter / Space play, D discard, R / S sort. Space during scoring skips ahead.',
+    'The shop sells |cff8cf060talents|r (up to 5), consumables and grimoires (level up a hand). Interest: 1 gold per 5 you hold, up to 5.',
+    'Keys: 1-9 pick, Enter / Space play, D discard, R / S sort.',
   },
   create = function(parent) return G.create(parent) end,
 })

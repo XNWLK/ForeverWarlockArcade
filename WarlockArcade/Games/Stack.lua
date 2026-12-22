@@ -34,7 +34,7 @@ function T.damage(key)
 end
 local rng = A.Kit.rng
 function T.new(seed)
-  local s = { rand = rng(seed or 1), grid = {}, bag = {}, score = 0, lines = 0, level = 1, fall = 0, lock = 0, done = false, events = {} }
+  local s = { rand = rng(seed or 1), grid = {}, rev = 0, bag = {}, score = 0, lines = 0, level = 1, fall = 0, lock = 0, done = false, events = {} }
   for r = 1, T.H do s.grid[r] = {} end
   s.nextKind = T.draw(s)
   T.spawn(s)
@@ -88,6 +88,7 @@ function T.rotate(s, d)
   return false
 end
 local function place(s)
+  s.rev = s.rev + 1      -- the settled cells change: the screen draws them again only then
   for _, c in ipairs(T.cells(s.kind, s.rot, s.row, s.col)) do
     if c[1] < 1 then s.done = true; s.events[#s.events + 1] = { kind = 'over' }; return end
     s.grid[c[1]][c[2]] = T.PIECES[s.kind].spell
@@ -186,7 +187,7 @@ function G:build()
     local p = K.shape(self.layer, 'OVERLAY', 'rr4'); p:SetSize(CS - 2, CS - 2); self.pieceT[i] = p
     local g = K.shape(self.layer, 'BORDER', 'rl4_1'); g:SetSize(CS - 2, CS - 2); self.ghostT[i] = g
   end
-  self.flash = K.rect(self.layer, 'OVERLAY', { 1, 1, 1 }, 0, 2); self.flash:SetPoint('TOPLEFT', 8, -8); self.flash:SetPoint('BOTTOMRIGHT', -8, 8)
+  self.flash = K.rect(self.layer, 'OVERLAY', { 1, 1, 1 }, 1, 2); self.flash:SetAlpha(0); self.flash:SetPoint('TOPLEFT', 8, -8); self.flash:SetPoint('BOTTOMRIGHT', -8, 8)
   self.top = CreateFrame('Frame', nil, board)
   self.top:SetAllPoints()
   self.top:SetFrameLevel(board:GetFrameLevel() + 20)
@@ -210,13 +211,13 @@ function G:build()
   local parts = {}
   for i, key in ipairs(T.CLEARS) do parts[i] = i .. ' row' .. (i > 1 and 's' or '') .. ': ' .. A.SPELLS[key].name .. ' ' .. K.paint(C.gold, K.num(T.damage(key))) end
   legend:SetText('Rows broken together cast a spell once per row, times the level:\n' .. table.concat(parts, '\n'))
-  local pad = { { 'Left', -1, 0, function() self:press('LEFT') end }, { 'Turn', 0, 0, function() self:press('UP') end }, { 'Right', 1, 0, function() self:press('RIGHT') end },
-    { 'Down', -0.5, 1, function() self:press('DOWN') end }, { 'Drop', 0.5, 1, function() self:press('SPACE') end } }
+  local pad = { { 'Left', -1, 0, function() self:press('LEFT') end, 'LEFT' }, { 'Turn', 0, 0, function() self:press('UP') end }, { 'Right', 1, 0, function() self:press('RIGHT') end, 'RIGHT' },
+    { 'Down', -0.5, 1, function() self:press('DOWN') end, 'DOWN' }, { 'Drop', 0.5, 1, function() self:press('SPACE') end } }
   for _, p in ipairs(pad) do
     local b = K.button(side, 80, 34, p[1], nil, 'normal', 12)
     b:SetPoint('BOTTOM', side, 'BOTTOM', p[2] * 88, 104 - p[3] * 40)
     b:SetScript('OnMouseDown', p[4])
-    b:SetScript('OnMouseUp', function() self.held = {} end)
+    b:SetScript('OnMouseUp', function() if p[5] then self:letGo(p[5]) end end)   -- only its own key: another finger may hold another pad
   end
   self.start = K.button(side, 272, 40, 'Play', function() self:play() end, 'orange', 15)
   self.start:SetPoint('BOTTOM', 0, 14)
@@ -225,13 +226,14 @@ end
 function G:play()
   self.s = T.new(math.random(1, 2000000000))
   self.held, self.deadT = {}, nil
+  self.bestBefore = self.db.best or 0   -- "New best!" at the end is against this: the best is saved as the round goes
   self.pop:clear()
   self.idle:SetText('')
   A.sound('go')
   self:draw()
   self:refresh()
 end
-function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Press Play or Enter'); self:refresh() else self:draw(); self:refresh() end end
+function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Press Play, Enter or Space'); self:refresh() else self:draw(); self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause() end
 function G:IsLive() return self.s ~= nil and not self.s.done end
 function G:OnPause() self.held = {} end
@@ -240,8 +242,8 @@ function G:OnPause() self.held = {} end
 function G:press(key)
   local s = self.s
   if not s or s.done then return end
-  if key == 'LEFT' or key == 'A' then if T.move(s, -1) then A.sound('tick') end; self.held.LEFT = REPEAT_FIRST
-  elseif key == 'RIGHT' or key == 'D' then if T.move(s, 1) then A.sound('tick') end; self.held.RIGHT = REPEAT_FIRST
+  if key == 'LEFT' or key == 'A' then if T.move(s, -1) then A.sound('tick') end; self.held.LEFT, self.dir = REPEAT_FIRST, 'LEFT'
+  elseif key == 'RIGHT' or key == 'D' then if T.move(s, 1) then A.sound('tick') end; self.held.RIGHT, self.dir = REPEAT_FIRST, 'RIGHT'
   elseif key == 'UP' or key == 'X' or key == 'W' then if T.rotate(s, 1) then A.sound('flip') end
   elseif key == 'Z' then if T.rotate(s, -1) then A.sound('flip') end
   elseif key == 'DOWN' or key == 'S' then self.held.DOWN = 0
@@ -249,8 +251,15 @@ function G:press(key)
   self:handle()
   self:draw()
 end
+-- a key or pad let go. With Left and Right both down the later one moves the piece; the other takes over again
+function G:letGo(k)
+  self.held[k] = nil
+  if k == self.dir then self.dir = self.held.LEFT and 'LEFT' or self.held.RIGHT and 'RIGHT' or nil end
+end
 function G:handle()
   local s = self.s
+  -- kept right away: a round left in the middle (or a reload) counts too
+  if s.score > (self.db.best or 0) then self.db.best = s.score end
   for _, e in ipairs(s.events) do
     if e.kind == 'clear' then
       self.pop:show(A.SPELLS[e.spell].name .. '!  ' .. K.num(e.dmg), BW / 2, BH / 2 + 40, C.gold, 15 + #e.rows * 2, 1)
@@ -264,34 +273,64 @@ function G:handle()
 end
 function G:finish()
   local s = self.s
-  local isNew = s.score > (self.db.best or 0)
-  if isNew then self.db.best = s.score end
-  self.idle:SetText((isNew and 'New best! ' or 'The well is full! ') .. K.num(s.score) .. ' damage, ' .. s.lines .. ' rows')
+  local isNew = s.score > (self.bestBefore or 0)
+  self.idle:SetText((isNew and 'New best! ' or 'The well is full! ') .. K.num(s.score) .. ' damage, ' .. s.lines .. (s.lines == 1 and ' row' or ' rows'))
   A.sound('lose')
   self.held, self.deadT = {}, GRACE
 end
 
+-- a piece's fill (K.fill's; a settled one three quarters as bright): its two colours are made once and kept
+local fills = {}
+local function paint(t, spell, settled)
+  local id = settled and spell .. ' settled' or spell
+  local f = fills[id]
+  if not f then
+    local c, m = T.COLORS[spell], settled and 0.75 or 1
+    f = {}
+    K.fill({ SetGradient = function(_, _, low, high) f[1], f[2] = low, high end }, c[1] * m, c[2] * m, c[3] * m, 1)
+    fills[id] = f
+  end
+  t:SetGradient('VERTICAL', f[1], f[2])
+end
+
+-- only what changed since the last frame is touched: a frame in which nothing moves costs nothing
 function G:draw()
   local s = self.s
-  for r = 1, T.H do for q = 1, T.W do
-    local t, v = self.cells[r][q], s.grid[r][q]
-    if v then local c = T.COLORS[v]; K.fill(t, c[1] * 0.75, c[2] * 0.75, c[3] * 0.75, 1); t:Show() else t:Hide() end
-  end end
+  local d = self.drawn
+  if not d or d.s ~= s then d = { s = s }; self.drawn = d end
+  if d.rev ~= s.rev then
+    d.rev, d.kind = s.rev, nil      -- (the outline may land elsewhere now)
+    for r = 1, T.H do for q = 1, T.W do
+      local t, v = self.cells[r][q], s.grid[r][q]
+      if v ~= t.spell then
+        t.spell = v
+        if v then paint(t, v, true) end
+        t:SetShown(v ~= nil)
+      end
+    end end
+  end
+  if d.kind == s.kind and d.rot == s.rot and d.row == s.row and d.col == s.col and d.done == s.done then return end
+  d.kind, d.rot, d.row, d.col, d.done = s.kind, s.rot, s.row, s.col, s.done
   local col = T.COLORS[T.PIECES[s.kind].spell]
-  local gr = T.ghostRow(s)
+  local new = self.pieceKind ~= s.kind
+  self.pieceKind = s.kind
+  local ghost = T.cells(s.kind, s.rot, T.ghostRow(s), s.col)
   for i, c in ipairs(T.cells(s.kind, s.rot, s.row, s.col)) do
     local p, g = self.pieceT[i], self.ghostT[i]
     p:ClearAllPoints(); p:SetPoint('TOPLEFT', 9 + (c[2] - 1) * CS, -9 - (c[1] - 1) * CS)
-    K.fill(p, col[1], col[2], col[3], 1); p:SetShown(not s.done and c[1] >= 1)
-    local gc = T.cells(s.kind, s.rot, gr, s.col)[i]
+    if new then paint(p, T.PIECES[s.kind].spell) end
+    p:SetShown(not s.done and c[1] >= 1)
+    local gc = ghost[i]
     g:ClearAllPoints(); g:SetPoint('TOPLEFT', 9 + (gc[2] - 1) * CS, -9 - (gc[1] - 1) * CS)
-    g:SetVertexColor(col[1], col[2], col[3], 0.5); g:SetShown(not s.done and gc[1] >= 1)
+    if new then g:SetVertexColor(col[1], col[2], col[3], 0.5) end
+    g:SetShown(not s.done and gc[1] >= 1)
   end
-  local nc = T.COLORS[T.PIECES[s.nextKind].spell]
+  if self.nextKind == s.nextKind then return end
+  self.nextKind = s.nextKind
   for i, c in ipairs(T.cells(s.nextKind, 0, 1, 1)) do
     local p = self.nextT[i]
     p:ClearAllPoints(); p:SetPoint('TOPLEFT', 14 + (c[2] - 1) * CS, -32 - (c[1] - 1) * CS)
-    K.fill(p, nc[1], nc[2], nc[3], 1)
+    paint(p, T.PIECES[s.nextKind].spell)
   end
 end
 function G:refresh()
@@ -312,7 +351,7 @@ function G:OnUpdate(dt)
   for k, left in pairs(self.held) do
     if k ~= 'DOWN' then
       left = left - dt
-      if left <= 0 then T.move(s, k == 'LEFT' and -1 or 1); left = REPEAT end
+      if left <= 0 then if k == self.dir then T.move(s, k == 'LEFT' and -1 or 1) end; left = REPEAT end
       self.held[k] = left
     end
   end
@@ -322,18 +361,18 @@ function G:OnUpdate(dt)
 end
 local KEYS = { LEFT = true, RIGHT = true, UP = true, DOWN = true, SPACE = true, A = true, D = true, W = true, S = true, X = true, Z = true }
 function G:OnKey(key)
-  if KEYS[key] then
-    if not self.s or self.s.done then if key == 'SPACE' and not self.deadT then self:play() end; return true end
-    self:press(key)
-    return true
+  if self:IsLive() then
+    if KEYS[key] then self:press(key); return true end
+    return false
   end
-  if key == 'ENTER' and (not self.s or self.s.done) then self:play(); return true end
-  return false
+  -- no round on: only Enter and Space start one, every other key is the player's own (walking, spells)
+  if key == 'ENTER' or (key == 'SPACE' and not self.deadT) then self:play(); return true end
+  return key == 'SPACE'
 end
 function G:OnKeyUp(key)
-  if key == 'LEFT' or key == 'A' then self.held.LEFT = nil end
-  if key == 'RIGHT' or key == 'D' then self.held.RIGHT = nil end
-  if key == 'DOWN' or key == 'S' then self.held.DOWN = nil end
+  if key == 'LEFT' or key == 'A' then self:letGo('LEFT')
+  elseif key == 'RIGHT' or key == 'D' then self:letGo('RIGHT')
+  elseif key == 'DOWN' or key == 'S' then self:letGo('DOWN') end
 end
 
 A.RegisterGame({
@@ -343,9 +382,9 @@ A.RegisterGame({
   help = {
     '|cffffd040Fill whole rows with the falling pieces;|r a full row breaks. Left / Right move (hold to keep moving), Up or X turns, Z turns back, Down drops faster, Space drops at once. The outline shows where it will land.',
     ' ',
-    'Rows broken together cast a spell once for every row, for its real damage (the Forever Warlock Sim\'s standard character) times the level: one row a Shadow Bolt, two Immolates, three Soul Fires, four Rains of Fire.',
+    'Rows broken together cast a spell once for every row, for its real damage (the Forever Warlock Sim\'s standard character) times the level: one row a Shadow Bolt, two Immolates, three Soul Fires, four Rains of Fire. Dropping a piece adds a few points.',
     ' ',
-    'Every ten rows the level goes up and the pieces fall faster. When there is no room for the next piece, the game is over.',
+    'Every ten rows the level goes up and the pieces fall faster. When there is no room for the next piece, the game is over; Enter or Space starts a new one.',
   },
   create = function(parent) return G.create(parent) end,
 })

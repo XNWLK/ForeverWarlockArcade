@@ -2,10 +2,12 @@
 -- In the game it is a movable window (/arcade); on the web page (WOW_WEB) it fills the page.
 local ADDON, A = ...
 local K = A.Kit
-local floor = math.floor
+local floor, min, max = math.floor, math.min, math.max
 A.NAME = 'Forever Warlock Arcade'
 A.WEB = WOW_WEB and true or false
 A.W, A.H = 960, 640
+-- a finger is playing, or can: true from the first touch on (a game open then gets OnTouch). Always false in the game.
+A.touch = A.page and A.page.touch or false
 A.games, A.order = {}, {}
 
 -- ---- saved settings ----
@@ -19,10 +21,12 @@ function A.db(game)
 end
 
 -- Sounds by name. In the game: sound kits of the game's own library (names without one stay quiet there, like the
--- per-note sounds, so the game's own sounds are not drowned). On the web page: made-up sounds of web/sound.js, by name.
-local SOUNDS = { click = 856, select = 857, open = 839, close = 840, coin = 891, win = 888, lose = 847, card = 1202, crit = 3081,
+-- per-note sounds, so the game's own sounds are not drowned): windows opened and closed, checkboxes, coins, gems picked up
+-- and put down. Never one that tells the player something: 3081 is the sound of a whisper. On the web page: made-up sounds
+-- of web/sound.js, by name.
+local SOUNDS = { click = 856, select = 857, open = 839, close = 840, coin = 891, win = 888, lose = 847, card = 1202, crit = 1221,
   flip = 1202, place = 1202, pop = 857, whoosh = 839, levelup = 888, countdown = 856, go = 857,
-  rune1 = 856, rune2 = 857, rune3 = 1202, rune4 = 891, jump = 857, lock = 3081 }
+  rune1 = 856, rune2 = 857, rune3 = 1202, rune4 = 891, jump = 857, lock = 1204 }
 function A.sound(name)
   if not A.db().sound or not PlaySound then return end
   if A.WEB then pcall(PlaySound, name); return end
@@ -45,6 +49,9 @@ end
 
 -- ---- window ----
 local W
+local SHADE = { 0.02, 0.015, 0.035 }   -- over a game that waits
+-- a game in which thinking is what the time is for (pauseHides): its board is covered while the clock stands still
+local function hides() return A.current ~= nil and A.current.obj.pauseHides and true or false end
 local function fitWeb()
   if not A.WEB or not W then return end
   local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
@@ -105,6 +112,7 @@ local function build()
   bar.shade:SetGradient('VERTICAL', CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.035))
   if not A.WEB then
     W:SetMovable(true)
+    W:SetDontSavePosition(true)   -- the place is ours to keep (A.db().pos), for every character the same
     bar:RegisterForDrag('LeftButton')
     bar:SetScript('OnDragStart', function() W:StartMoving() end)
     bar:SetScript('OnDragStop', function()
@@ -124,6 +132,15 @@ local function build()
   W.sound = K.button(bar, 70, 24, '', function() local db = A.db(); db.sound = not db.sound; A.refreshBar() end, 'normal', 11)
   W.sound:SetPoint('RIGHT', W.help, 'LEFT', -4, 0)
   W.sound.tipFn = function() return { 'Sound', A.db().sound and 'On - click to mute' or 'Off - click to turn on' } end
+  -- the running round ends (the game's Stop). Beside "< Games", away from the sound and help buttons used while playing
+  W.stop = K.button(bar, 54, 24, 'Stop', function() A.stop() end, 'normal', 11)
+  W.stop:SetPoint('LEFT', W.back, 'RIGHT', 22, 0)
+  W.stop.tipFn = function() return { 'Stop', 'Ends this round without a result. Records reached before stay.' } end
+  W.stop:Hide()
+  if A.page and A.page.canFull then
+    W.full = K.button(bar, 84, 24, '', function() A.page.toggleFull() end, 'normal', 11)
+    W.full:SetPoint('RIGHT', W.sound, 'LEFT', -4, 0)
+  end
   if not A.WEB then
     W.close = K.button(bar, 26, 24, 'X', function() W:Hide() end, 'red', 12)
     W.close:SetPoint('RIGHT', -6, 0)
@@ -149,6 +166,8 @@ local function build()
   W.helpShade:EnableMouseWheel(true)
   W.helpShade:SetScript('OnMouseWheel', function() end)
   W.helpShade:SetScript('OnMouseDown', function() help:Hide() end)
+  W.helpShade.cover = K.rect(W.helpShade, 'BACKGROUND', SHADE, 1)   -- only for games with pauseHides
+  W.helpShade.cover:SetAllPoints()
   W.helpShade:Hide()
   help:HookScript('OnShow', function() W.helpShade:Show() end)
   help:SetScript('OnHide', function() W.helpShade:Hide() end)
@@ -158,10 +177,9 @@ local function build()
   help.rule:SetPoint('TOP', 0, -46); help.rule:SetSize(120, 1)
   help.body = K.text(help, 13, K.C.text, 'LEFT')
   help.body:SetPoint('TOPLEFT', 26, -62)
-  help.body:SetPoint('TOPRIGHT', -26, -62)
+  help.body:SetWidth(488)
   help.body:SetJustifyV('TOP')
   help.body:SetWordWrap(true)
-  help.body:SetSpacing(3)
   help.ok = K.button(help, 120, 28, 'Got it', function() help:Hide() end, 'blue')
   help.ok:SetPoint('BOTTOM', 0, 14)
   help:Hide()
@@ -171,21 +189,32 @@ local function build()
 
   -- Whether a key also goes on to the game (movement, spells) can only be set out of combat and then stays: so it is
   -- opened when a fight starts, and in a fight the arcade leaves every key alone.
+  W.down = {}   -- the keys that went to the open game: only those are let go for it
   W:SetScript('OnKeyDown', function(self, key)
     if A.inCombat() then return end
+    if A.typing() then self:SetPropagateKeyboardInput(true); return end   -- letters for the bag search, a mail ...
+    if A.playing() then W.down[key] = true end
     self:SetPropagateKeyboardInput(not A.key(key))
   end)
   -- letting go of a key (hold notes in Tap Tap DPS)
   W:SetScript('OnKeyUp', function(self, key)
-    if A.playing() and not A.inCombat() and A.current.obj.OnKeyUp then A.current.obj:OnKeyUp(key) end
+    local went = W.down[key]
+    W.down[key] = nil
+    if went and A.playing() and not A.inCombat() and A.current.obj.OnKeyUp then A.current.obj:OnKeyUp(key) end
   end)
   W:SetScript('OnUpdate', function(_, dt)
     if dt > 0.1 then dt = 0.1 end   -- after a hitch no game jumps ahead
     K.tick(dt)
     A.drift(dt)
+    -- a text box takes the keyboard while keys are held: their release never comes, so the game lets go of everything
+    if next(W.down) and A.typing() then
+      wipe(W.down)
+      if A.current and A.current.obj.OnPause then A.current.obj:OnPause() end
+    end
     if A.playing() then
       if A.current.obj.OnUpdate then A.current.obj:OnUpdate(dt) end
     else A.countIn(dt) end
+    A.watchRound()
   end)
   W:SetScript('OnHide', function() GameTooltip:Hide(); A.interrupt() end)
   W:SetScript('OnEvent', function(_, event)
@@ -199,6 +228,15 @@ local function build()
       A.refreshPause()
     elseif event == 'ARCADE_PAGE_AWAY' then W.away = true; A.interrupt()   -- the web page: hidden tab or no focus
     elseif event == 'ARCADE_PAGE_BACK' then W.away = false
+    elseif event == 'ARCADE_PAGE_FULL' then A.refreshBar()
+    elseif event == 'ARCADE_PRESS_LOST' then   -- a finger was taken away: its release must not shoot or place anything
+      if A.current and A.current.obj.OnPause then A.current.obj:OnPause() end
+    elseif event == 'ARCADE_TOUCH' then
+      if not A.touch then
+        A.touch = true
+        local onTouch = A.current and A.current.obj.OnTouch
+        if onTouch then onTouch(A.current.obj) end
+      end
     else fitWeb() end
   end)
   W:EnableKeyboard(false)
@@ -206,7 +244,7 @@ local function build()
 
   A.buildPicker()
   if A.WEB then
-    for _, e in ipairs({ 'DISPLAY_SIZE_CHANGED', 'ARCADE_PAGE_AWAY', 'ARCADE_PAGE_BACK' }) do W:RegisterEvent(e) end
+    for _, e in ipairs({ 'DISPLAY_SIZE_CHANGED', 'ARCADE_PAGE_AWAY', 'ARCADE_PAGE_BACK', 'ARCADE_PAGE_FULL', 'ARCADE_TOUCH', 'ARCADE_PRESS_LOST' }) do W:RegisterEvent(e) end
     fitWeb()
   else
     W:RegisterEvent('PLAYER_REGEN_DISABLED')
@@ -222,6 +260,8 @@ end
 
 -- ---- keys ----
 function A.inCombat() return W.combat or InCombatLockdown() end
+-- a text box of the game (bag search, mail) is being typed in
+function A.typing() return GetCurrentKeyBoardFocus() ~= nil end
 -- every key goes on to the game until one is used here; the keyboard is only taken once that could be set (a window
 -- built in the middle of a fight waits for its end)
 function A.openKeys()
@@ -262,7 +302,7 @@ function A.buildPause()
   p:EnableMouseWheel(true)
   p:SetScript('OnMouseWheel', function() end)   -- the wheel must not reach the game below
   p:SetScript('OnMouseDown', function() A.resume() end)
-  p.shade = K.rect(p, 'BACKGROUND', { 0.02, 0.015, 0.035 }, 0.62)
+  p.shade = K.rect(p, 'BACKGROUND', SHADE, 0.62)
   p.shade:SetAllPoints()
   p.box = K.box(p, 320, 128, { 0.075, 0.06, 0.11, 0.98 }, { 1, 0.8, 0.28, 0.7 }, 1)
   p.box:SetPoint('CENTER', 0, 0)
@@ -271,6 +311,9 @@ function A.buildPause()
   p.title:SetText('Paused')
   p.hint = K.text(p.box, 13, K.C.text, 'CENTER')
   p.hint:SetPoint('BOTTOM', 0, 28)
+  -- well below the box: a click meant to go on must not end the round
+  p.stop = K.button(p.box, 130, 26, 'Stop this round', function() A.stop() end, 'normal', 12)
+  p.stop:SetPoint('TOP', p.box, 'BOTTOM', 0, -36)
   p.count = K.text(p, 96, K.C.gold, 'CENTER', K.FONT_TITLE)
   p.count:SetPoint('CENTER', 0, 0)
   p:Hide()
@@ -278,8 +321,10 @@ function A.buildPause()
 end
 function A.refreshPause()
   local p = W.pause
-  p.hint:SetText(A.inCombat() and 'Click to go on' or 'Click or press Space to go on')
+  p.hint:SetText(A.touch and 'Tap to go on' or A.inCombat() and 'Click to go on' or 'Click or press Space to go on')
   p.box:SetShown(not p.left)
+  p.stop:SetShown(A.canStop())
+  p.shade:SetColorTexture(SHADE[1], SHADE[2], SHADE[3], hides() and 1 or 0.62)
   p.count:SetShown(p.left ~= nil)
   if p.left then
     local n = math.max(1, math.ceil(p.left / COUNT_STEP))
@@ -292,6 +337,26 @@ local function showPause()
   A.refreshPause()
 end
 local function isLive(obj) return obj.IsLive and obj:IsLive() and true or false end
+function A.canStop() return A.current ~= nil and A.current.obj.Stop ~= nil and isLive(A.current.obj) end
+-- ends the running round: back to the start screen of the game, no result (the game's Stop does that)
+function A.stop()
+  if not A.canStop() then return end
+  local obj = A.current.obj
+  if obj.OnPause then obj:OnPause() end
+  W.pause:Hide()
+  W.helpPanel:Hide()
+  obj:Stop()
+  A.watchRound()
+end
+-- every frame: "Stop" is there while a round runs, and the web page hears whether one does (then two fingers play, not zoom)
+function A.watchRound()
+  local stop = A.canStop()
+  if stop ~= W.stop:IsShown() then W.stop:SetShown(stop) end
+  if A.page then
+    local busy = A.playing() and isLive(A.current.obj) and not hides()   -- small squares, no hurry: zooming is welcome
+    if busy ~= W.busy then W.busy = busy; A.page.live(busy) end
+  end
+end
 -- time and keys reach the open game only then
 function A.playing()
   return A.current ~= nil and not W.away and not W.pause:IsShown() and not W.helpPanel:IsShown()
@@ -303,10 +368,11 @@ function A.interrupt()
   if obj.OnPause then obj:OnPause() end
   if live then showPause() end
 end
--- the player goes on: 3, 2, 1
+-- the player goes on: 3, 2, 1 (a turn-based game at once)
 function A.resume()
   local p = W.pause
   if p.left or W.away or W.helpPanel:IsShown() then return end
+  if hides() then p:Hide(); A.sound('go'); return end
   p.left = COUNT * COUNT_STEP
   A.refreshPause()
 end
@@ -323,6 +389,10 @@ end
 -- the embers: rise, sway, pulse, come back at the bottom
 local emberT = 0
 function A.drift(dt)
+  if K.calm then   -- less motion: they stand still
+    if W.still then return end
+    W.still = true
+  end
   emberT = emberT + dt
   for _, e in ipairs(W.embers) do
     e.y = e.y + e.speed * dt
@@ -336,6 +406,7 @@ end
 
 function A.refreshBar()
   W.sound:SetLabel(A.db().sound and 'Sound on' or '|cff777777Sound off|r')
+  if W.full then W.full:SetLabel(A.page.isFull() and 'Windowed' or 'Full screen') end
   W.back:SetShown(A.current ~= nil)
   W.title:SetText(A.current and (A.current.def.name .. '  |cff8a7aa0- ' .. A.NAME .. '|r') or A.NAME)
   local help = A.current and A.current.def.help
@@ -348,7 +419,17 @@ function A.toggleHelp()
   local def = A.current and A.current.def
   if not def or not def.help then return end
   p.title:SetText(def.name)
-  p.body:SetText(table.concat(def.help, '|n'))
+  -- as tall as the rules need, up to the whole window; in smaller letters if that is not enough
+  local text = table.concat(def.help, '|n')
+  for size = 13, 10, -1 do
+    p.body:SetFont(K.FONT, size, '')
+    p.body:SetSpacing(size > 11 and 3 or 2)
+    p.body:SetText(text)
+    local h = 62 + p.body:GetStringHeight() + 58   -- the title above, the button below
+    p:SetHeight(max(440, min(590, floor(h + 0.5))))
+    if h <= 590 then break end
+  end
+  W.helpShade.cover:SetShown(hides())
   p:Show()
   A.interrupt()
 end
@@ -499,7 +580,7 @@ function A.refreshPicker(animate)
       local col, row = n % cols, floor(n / cols)
       local tx, ty = x0 + col * (tw + gap), -76 - row * (th + gap)
       t:ClearAllPoints(); t:SetPoint('TOPLEFT', tx, ty)
-      if animate ~= false then
+      if animate ~= false and not K.calm then
         local d = n * 0.025
         K.tween(t, 0.22 + d, function(_, raw)
           local f = math.max(0, math.min(1, (raw * (0.22 + d) - d) / 0.22))
@@ -620,7 +701,8 @@ SlashCmdList.WARLOCKARCADE = function(msg)
     if W then W:SetScale(1); W:ClearAllPoints(); W:SetPoint('CENTER'); W:Show() end
   elseif msg:match('^scale') then
     local s = tonumber(msg:match('^scale%s+([%d%.]+)'))
-    if s and s >= 0.5 and s <= 1.5 and W then A.db().scale = s; W:SetScale(s) end
+    if not (s and s >= 0.5 and s <= 1.5) then print('|cff9482c9' .. A.NAME .. ':|r Scale goes from 0.5 to 1.5, for example /fwa scale 0.8')
+    elseif W then A.db().scale = s; W:SetScale(s) end
   elseif msg == 'minimap' then
     A.db().minimap = not A.db().minimap
     A.updateMapButton()

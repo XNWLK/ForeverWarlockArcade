@@ -1,7 +1,7 @@
 -- DoT Juggler: training dummies keep arriving; keep Corruption, Bane of Agony and Immolate ticking on as many as you
 -- can for 90 seconds. Everything is the sim's standard character with no talents (Data.lua A.CAST / A.CHARACTER):
--- cast times, the 1.5 s global cooldown, mana costs, damage per tick, Life Tap's mana. Refreshing a DoT restarts it
--- (the ticks left are lost, "clipped"), like the game. Score = damage done, shown as DPS.
+-- cast times, the global cooldown, mana costs, damage per tick (Bane of Agony's build up), Life Tap's mana and health.
+-- Refreshing a DoT restarts it (the ticks left are lost, "clipped"), like the game. Score = damage done, shown as DPS.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
@@ -15,6 +15,8 @@ J.QUEUE = 0.4           -- the spell queue window: a press this close to the end
 J.SLOT_OPEN = { 0, 0, 6, 18, 32, 50 }   -- when each of the six dummy places opens
 J.RESPAWN = 2.5
 function J.dummyHealth(n) return 2500 + 600 * n end
+-- the damage of a DoT's n-th tick: Bane of Agony starts weak and builds up
+function J.tickDmg(key, n) local c = A.CAST[key]; return c.tick * (c.ramp and c.ramp[n] or 1) end
 
 function J.new(seed)
   if seed then math.randomseed(seed) end
@@ -54,8 +56,12 @@ function J.cast(s, key, slot)
     if s.mana < spell.cost then return nil, 'Not enough mana - Life Tap!' end
   elseif s.health <= A.CHARACTER.tapHealth then return nil, 'Not enough health to Life Tap' end
   if not J.ready(s) then
-    if J.busyLeft(s) <= J.QUEUE then s.queued = { key = key, slot = slot }; return 'queued' end
-    return nil, 'Not ready yet'
+    local wait = J.busyLeft(s)
+    if wait > J.QUEUE then return nil, 'Not ready yet' end
+    -- the cast on its way is paid when it lands: enough mana for both?
+    if spell and s.casting and s.mana + A.CHARACTER.mp5 / 5 * wait - A.CAST[s.casting.key].cost < spell.cost then return nil, 'Not enough mana - Life Tap!' end
+    s.queued = { key = key, slot = slot }
+    return 'queued'
   end
   s.queued = nil
   s.casts = s.casts + 1
@@ -106,8 +112,9 @@ function J.update(s, dt)
           up = up + 1
           while dot.left > 0 and dot.next <= t do
             dot.left = dot.left - 1
-            event(s, { kind = 'tick', slot = d.slot, key = key, amount = A.CAST[key].tick })
-            hurt(s, d, A.CAST[key].tick)
+            local dmg = J.tickDmg(key, A.CAST[key].ticks - dot.left)
+            event(s, { kind = 'tick', slot = d.slot, key = key, amount = dmg })
+            hurt(s, d, dmg)
             if not d.alive then break end
             dot.next = dot.next + A.CAST[key].every
           end
@@ -123,7 +130,12 @@ function J.update(s, dt)
       local d = s.dummies[c.slot]
       if d.alive and d.n == c.dummy then J.land(s, c.key, c.slot) else event(s, { kind = 'fizzle', slot = c.slot }) end
     end
-    if s.queued and J.ready(s) then local q = s.queued; s.queued = nil; J.cast(s, q.key, q.slot) end
+    if s.queued and J.ready(s) then
+      local q = s.queued
+      s.queued = nil
+      local ok, why = J.cast(s, q.key, q.slot)
+      if not ok then event(s, { kind = 'refused', slot = q.slot, why = why }) end   -- (its target can be gone by now)
+    end
   end
   if s.t >= J.LENGTH - 1e-9 then s.over = true; s.casting = nil; event(s, { kind = 'over' }) end
 end
@@ -178,8 +190,8 @@ function G:build()
     p.flash = K.rect(p, 'OVERLAY', { 1, 1, 1 }, 0, 2); p.flash:SetAllPoints()
     p.dots = {}
     for j, key in ipairs(J.SPELLS) do
-      local b = K.box(p, 76, 116, { 0.06, 0.045, 0.08 }, C.line, 1, 'Button')
-      b:SetPoint('TOPLEFT', 14 + (j - 1) * 92, -48)
+      local b = K.box(p, 86, 116, { 0.06, 0.045, 0.08 }, C.line, 1, 'Button')
+      b:SetPoint('TOPLEFT', 9 + (j - 1) * 92, -48)
       b:SetFrameLevel(p:GetFrameLevel() + 2)
       b.key, b.slot = key, i
       b.icon = K.icon(b, 52, A.SPELLS[key].id); b.icon:SetPoint('TOP', 0, -6)
@@ -189,7 +201,7 @@ function G:build()
       local c = COLORS[key]
       b.bar = K.rect(b, 'ARTWORK', c, 1); b.bar:SetPoint('TOPLEFT', b.barBg, 'TOPLEFT'); b.bar:SetHeight(8); b.bar:SetWidth(1)
       b.secs = K.text(b, 15, C.text, 'CENTER', K.FONT_NUM); b.secs:SetPoint('TOP', 0, -76)
-      b.label = K.text(b, 9, C.dim, 'CENTER'); b.label:SetPoint('BOTTOM', 0, 5)
+      b.label = K.text(b, 11, C.dim, 'CENTER'); b.label:SetPoint('BOTTOM', 0, 5)
       b.label:SetText(A.SPELLS[key].name)
       b:SetScript('OnClick', function(btn) self:castOn(btn.key, btn.slot) end)
       b:SetScript('OnEnter', function(btn) self.hover = btn.slot; self:spellTip(btn, btn.key) end)
@@ -256,10 +268,12 @@ function G:spellTip(owner, key)
     lines[#lines + 1] = { 'Instant. +' .. A.CHARACTER.tapMana .. ' mana for ' .. A.CHARACTER.tapHealth .. ' health.', { 1, 1, 1 } }
   else
     lines[#lines + 1] = { (c.cast > 0 and (K.dec(c.cast, 1) .. ' s cast') or 'Instant') .. ', ' .. c.cost .. ' mana', { 1, 1, 1 } }
-    lines[#lines + 1] = { K.dec(c.tick, 1) .. ' damage every ' .. c.every .. ' s for ' .. c.duration .. ' s (' .. K.num(c.tick * c.ticks) .. ' in all)' ..
+    lines[#lines + 1] = { (c.ramp and (K.num(J.tickDmg(key, 1)) .. ' damage at first, ' .. K.num(J.tickDmg(key, c.ticks)) .. ' at the end,') or (K.dec(c.tick, 1) .. ' damage')) ..
+      ' every ' .. c.every .. ' s for ' .. c.duration .. ' s (' .. K.num(c.tick * c.ticks) .. ' in all)' ..
       (c.direct and (', plus ' .. c.direct .. ' when it lands') or ''), { 1, 1, 1 } }
   end
-  if sp.text then lines[#lines + 1] = { 'In WoW: ' .. sp.text, C.gold } end
+  -- (not for Life Tap: its text in the game has another level's number, 430 + Spirit, next to the real one above)
+  if sp.text and key ~= 'lifeTap' then lines[#lines + 1] = { 'In WoW: ' .. sp.text, C.gold } end
   K.showTip(owner, lines, 'ANCHOR_TOP')
 end
 
@@ -271,6 +285,14 @@ end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:IsLive() return self.s ~= nil and not self.s.over end
 function G:OnPause() end   -- nothing is held: a cast is one press and goes on when play does
+-- ends the round without a result or a record: back to the start screen
+function G:Stop()
+  self.s, self.target = nil, nil
+  self.pop:clear()
+  self.msg:SetText('')
+  self:showStart()
+  self:draw()
+end
 
 function G:showStart()
   local o = self.overlay
@@ -296,7 +318,7 @@ function G:showStart()
     o.go:SetLabel('Again')
   else
     o.body:SetText('Training dummies keep arriving - up to six at once. Keep |cff73d94cCorruption|r, |cffb373ffBane of Agony|r and |cffff7326Immolate|r ticking on as many as you can for ' .. J.LENGTH .. ' seconds.|n|n' ..
-      'Real numbers: cast times, the 1.5 s global cooldown, mana, damage per tick and Life Tap are the Forever Warlock Sim\'s standard character. Refreshing a DoT early restarts it and loses the ticks it had left.' ..
+      'Real numbers: cast times, the ' .. K.dec(A.CHARACTER.gcd, 1) .. ' s global cooldown, mana, damage per tick and Life Tap are the Forever Warlock Sim\'s standard character. Refreshing a DoT early restarts it and loses the ticks it had left.' ..
       (best and ('|n|n|cff9a8ab0Your best: ' .. K.num(best) .. ' DPS|r') or ''))
     o.go:SetLabel('Start')
   end
@@ -353,6 +375,8 @@ function G:handleEvents()
       self.panels[e.slot].flashT = 0.25
     elseif e.kind == 'fizzle' then
       self:say('The target died before your cast landed')
+    elseif e.kind == 'refused' then
+      self:say(e.why); A.sound('error')
     elseif e.kind == 'over' then
       A.sound('win')
       self:showStart()
@@ -394,7 +418,7 @@ function G:draw()
         local c = A.CAST[b.key]
         if dot then
           local left = max(0, dot.ends - s.t)
-          b.bar:SetWidth(max(1, 64 * left / c.duration)); b.bar:Show()
+          b.bar:SetWidth(max(1, 74 * left / c.duration)); b.bar:Show()
           b.secs:SetText(string.format('%.1f', left))
           local low = left <= c.every
           b.secs:SetTextColor(low and 1 or 0.95, low and 0.4 or 0.92, low and 0.3 or 0.86)
@@ -454,6 +478,12 @@ function G:OnKey(key)
   return false
 end
 
+-- "Corruption and Immolate have a 2 s cast, Bane of Agony is instant" in the words of the data
+local function castText()
+  local out = {}
+  for i, key in ipairs(J.SPELLS) do local c = A.CAST[key].cast; out[i] = A.SPELLS[key].name .. (c > 0 and (' takes ' .. K.dec(c, 1) .. ' s') or ' is instant') end
+  return table.concat(out, ', ')
+end
 A.RegisterGame({
   key = 'juggler', name = 'DoT Juggler', order = 2, ready = true, icon = A.SPELLS.corruption.id,
   tagline = 'Keep your DoTs ticking on every training dummy.',
@@ -463,9 +493,9 @@ A.RegisterGame({
     ' ',
     'Click a DoT on a dummy to cast it there. Or point at a dummy (or click it) and press 1 Corruption, 2 Bane of Agony, 3 Immolate. 4 is Life Tap.',
     ' ',
-    'Casting takes real time: Corruption and Immolate have a 2 s cast, Bane of Agony is instant, and every spell starts the 1.5 s global cooldown. A key pressed in the last 0.4 s of a cast waits for it (the spell queue).',
+    'Casting takes real time: ' .. castText() .. ', and every spell starts the ' .. K.dec(A.CHARACTER.gcd, 1) .. ' s global cooldown. A key pressed in the last ' .. K.dec(J.QUEUE, 1) .. ' s of a cast waits for it (the spell queue).',
     ' ',
-    'Refreshing a DoT early restarts it: the ticks it had left are lost (clipped). Let it run low first - the timer turns red in its last tick.',
+    'Refreshing a DoT early restarts it: the ticks it had left are lost (clipped). Let it run low first - the timer turns red in its last tick. Bane of Agony starts weak and builds up, so its last ticks are worth the most.',
     ' ',
     'Mana runs out: Life Tap trades ' .. A.CHARACTER.tapHealth .. ' health for ' .. A.CHARACTER.tapMana .. ' mana. Health does not come back.',
   },

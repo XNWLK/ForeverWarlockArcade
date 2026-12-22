@@ -2,7 +2,8 @@
 // late, sometimes letting go early. Checks: a perfect run deals exactly the rotation's damage, misses and interrupted
 // casts cost damage, no Lua errors, no "nil" on screen. Also prints the rotation (what the chart is made of).
 // Also: letting go at the end of each cast and pressing again for the next one is as good as holding through the chain;
-// a pause in the middle of a held cast costs nothing and leaves no key stuck.
+// a pause in the middle of a held cast costs nothing and leaves no key stuck; Ctrl and Alt cannot be bound (a saved one
+// falls back); two lanes held at once; Stop ends a song without a result or record; the picker's line is the highest best.
 //   node tools/check-taptap.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -193,6 +194,88 @@ if (tb !== 'ok') fail += 'a chained cast let go at its start: ' + tb + '\n';
 const tp = String(host.call('TPAUSE'));
 console.log('paused in a held cast: ' + tp);
 if (tp !== 'ok') fail += 'paused in a held cast: ' + tp + '\n';
+host.run(`
+local A = __ADDON_NS
+local T = A.TapTapRules
+function BESTLINE()
+  local def, db = __ADDON_NS.games.taptap, __ADDON_NS.db('taptap')
+  local keep, out = db.best, {}
+  for _, b in ipairs({ { nil, 900, 25 }, { 300, 200, 100 }, { [3] = 1234.4 }, { 100, 100 }, {} }) do db.best = b; out[#out + 1] = def.bestLine() end
+  db.best = nil; out[#out + 1] = def.bestLine()
+  db.best = keep
+  local r = table.concat(out, ' | ')
+  return r == 'Best: 900 (Normal) | Best: 300 (Easy) | Best: 1,234 (Hard) | Best: 100 (Normal) | Play | Play' and 'ok' or r
+end
+
+function NOCTRL()
+  local g = A.games.taptap.obj
+  g.s = nil; g.db.keys = nil; g:loadKeys(); g:openKeys(); g:startBinding(2)
+  for _, k in ipairs({ 'LCTRL', 'RCTRL', 'LALT', 'RALT' }) do
+    if not g:OnKey(k) or g.keys[2] ~= 'F' or g.db.keys then return k .. ' was bound' end
+    if g.binding ~= 2 or not g.keysPanel.msg:GetText():match('Ctrl and Alt') then return 'no message, or no longer waiting for a key' end
+  end
+  g:OnKey('LSHIFT')
+  if g.keys[2] ~= 'LSHIFT' or g.keysPanel.msg:GetText() ~= '' then return 'Shift is not bound after it' end
+  -- saved by an older version
+  local function saved(...) g.db.keys = { ... }; g:loadKeys(); return table.concat(g.keys, ',') end
+  local a, b = saved('LCTRL', 'F', 'J', 'K', 'SPACE'), saved('LALT', 'D', 'LSHIFT', 'RCTRL', 'Q')
+  local c = saved('Q', 'SPACE', 'J', 'K', 'F')
+  g.db.keys = nil; g:loadKeys(); g:closeKeys()
+  if a ~= 'D,F,J,K,SPACE' then return 'a saved Ctrl: ' .. a end
+  if b ~= 'F,D,LSHIFT,K,Q' then return 'saved Alt and Ctrl, D on lane 2: ' .. b end
+  return c == 'Q,SPACE,J,K,F' and 'ok' or 'good saved keys changed: ' .. c
+end
+function STOP()
+  local g = A.games.taptap.obj
+  g.db.best = { 1, 1, 1 }; g.speedIndex = 2; g:play()
+  local s = g.s
+  while s.t < 12 do for _, n in ipairs(s.notes) do if not n.judged and math.abs(n.t - s.t) < 0.02 then g:press(n.lane) end end; g:OnUpdate(1 / 60) end
+  if s.damage / T.FIGHT < 2 or not next(g.used) then return 'the test song went wrong' end
+  g:Stop()
+  if g:IsLive() or g.s then return 'still on' end
+  if g.db.best[2] ~= 1 then return 'a stopped song was recorded' end
+  if next(g.used) or not g.start:IsShown() or g.start.label:GetText() ~= 'Play' or not g.keysBtn:IsEnabled() or not g.speedBtns[1]:IsEnabled() then return 'not back at the start screen' end
+  for _, p in ipairs(g.pop.list) do if p.on then return 'a text is left on the board' end end
+  for _, l in ipairs(g.lanes) do g:release(l.lane) end
+  g:Stop(); g:OnUpdate(0.05)
+  g:play(); if not g:IsLive() or g.s.t ~= 0 or next(g.s.held) then return 'the next song does not start fresh' end
+  g.s.done = true; local d = g.s; g:Stop()
+  return g.s == d and 'ok' or 'Stop throws a finished result away'
+end
+-- two casts held in two lanes with two fingers: press A, press B, let go A, let go B
+function TWOLANES()
+  local g = A.games.taptap.obj
+  g.speedIndex = 1; g:play()
+  local s = g.s
+  local function note(lane, t) return { key = T.LANES[lane], lane = lane, t = t, len = 1, dmg = 100, hold = true } end
+  s.notes = { note(1, 0.5), note(4, 1), note(1, 3), note(4, 3.5) }
+  s.length = 9
+  local function down(l) local b = g.lanes[l]; b:GetScript('OnMouseDown')(b, 'LeftButton') end
+  local function up(l) local b = g.lanes[l]; b:GetScript('OnMouseUp')(b, 'LeftButton') end
+  local function to(t) while s.t < t do g:OnUpdate(1 / 120) end end
+  to(0.5); down(1); to(1); down(4); to(1.49); up(1); to(1.7)
+  if s.held[4] ~= s.notes[2] or s.held[1] or s.counts.interrupted > 0 or s.damage ~= 100 then return 'letting go of lane 1 touched lane 4' end
+  to(1.99); up(4); to(2.5)
+  if s.damage ~= 200 or s.counts.interrupted > 0 then return 'lane 4 was not cast' end
+  to(3); down(1); to(3.5); down(4); to(3.6); up(4); to(4.2); up(1)
+  if s.counts.interrupted ~= 1 or s.damage ~= 300 then return 'the lanes get mixed up' end
+  s.done = true
+  return 'ok'
+end
+`, '=tround');
+{ const r = String(host.call('BESTLINE')); console.log('line in the picker: ' + r); if (r !== 'ok') fail += 'line in the picker: ' + r + '\n'; }
+{ const r = String(host.call('NOCTRL')); console.log('Ctrl and Alt: ' + r); if (r !== 'ok') fail += 'Ctrl and Alt: ' + r + '\n'; }
+{ const r = String(host.call('STOP')); console.log('Stop: ' + r); if (r !== 'ok') fail += 'Stop: ' + r + '\n'; }
+{ const r = String(host.call('TWOLANES')); console.log('two lanes at once: ' + r); if (r !== 'ok') fail += 'two lanes at once: ' + r + '\n'; }
+// how much of a texture is seen: the alpha of its colour, of its tint and its own
+const strength = id => { const n = host.node(id); host.layout(); return n.vis ? (n.color ? n.color[3] : 1) * (n.vcolor ? n.vcolor[3] : 1) * n.ealpha : 0; };
+host.run("function LFLASH(i) return __ADDON_NS.games.taptap.obj.lanes[i].flash.__id end; function LPRESS() local g = __ADDON_NS.games.taptap.obj; g:play(); for i = 1, 10 do g:OnUpdate(0.05) end; g:OnKey('D'); g:OnUpdate(0.01) end; function LWAIT() __ADDON_NS.games.taptap.obj:OnUpdate(0.2) end");
+host.run('__ADDON_NS.open("taptap")'); host.advance(0.5); host.run('LPRESS()');      // (the board fades in first)
+{
+  const lit = [1, 2].map(i => strength(host.call('LFLASH', i))); host.run('LWAIT()'); const off = strength(host.call('LFLASH', 1));
+  console.log('lane 1 pressed: lights up ' + lit[0].toFixed(2) + ' (lane 2: ' + lit[1].toFixed(2) + '), later ' + off.toFixed(2));
+  if (!(lit[0] > 0.15 && lit[0] < 0.5) || lit[1] || off) fail += 'the lane does not light up on a press: ' + lit.join(' ') + ', later ' + off + '\n';
+}
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

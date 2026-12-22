@@ -129,6 +129,7 @@ function G:show()
 end
 function G:play()
   self.s = R.new(math.random(1, 2000000000))
+  self.bestBefore = self.db.best or 0   -- "new best!" at the end is against this: the best is saved round by round
   A.sound('open')
   self:show()
 end
@@ -166,7 +167,7 @@ function G:refresh()
   self.roundV:SetText(tostring(s and s.round or 0))
   self.bestV:SetText(tostring(self.db.best or 0))
   if not s then self.phaseT:SetText('Begin the ritual when you are ready.')
-  elseif s.done then self.phaseT:SetText('The ritual broke! You kept ' .. (s.round - 1) .. (s.round - 1 == 1 and ' rune.' or ' runes.') .. ' It was the ' .. R.RUNES[s.seq[s.at]][1] .. '.')
+  elseif s.done then self.phaseT:SetText('The ritual broke! You kept ' .. (s.round - 1) .. (s.round - 1 == 1 and ' rune' or ' runes') .. (s.round - 1 > (self.bestBefore or 0) and ' - |cff60ff60new best!|r' or '.') .. ' It was the ' .. R.RUNES[s.seq[s.at]][1] .. '.')
   elseif s.phase == 'show' then self.phaseT:SetText('Watch...')
   elseif s.phase == 'repeat' then self.phaseT:SetText('Your turn: ' .. s.at .. ' of ' .. #s.seq)
   else self.phaseT:SetText('Well done!') end
@@ -178,7 +179,8 @@ function G:OnUpdate(dt) self.seq:update(dt) end
 function G:OnKey(key)
   local i = tonumber(key)
   if not (i and i >= 1 and i <= 4 and key == tostring(i)) then i = KEYS[key] end
-  if i then self:press(i); return true end
+  -- no ritual on: the arrows and numbers are the player's own keys (walking, spells)
+  if i then if not self.s or self.s.done then return false end; self:press(i); return true end
   if (key == 'ENTER' or key == 'SPACE') and (not self.s or self.s.done) then self:play(); return true end
   return false
 end
@@ -186,7 +188,7 @@ end
 A.RegisterGame({
   key = 'ritual', name = 'Ritual of Summoning', order = 20, ready = true, kind = 'action', icon = A.PETS.succubus.spell,
   tagline = 'Repeat the demon runes. One more each round.',
-  bestLine = function() local b = A.db('ritual').best; return b and b > 0 and ('Best: ' .. b .. ' runes') or 'Play' end,
+  bestLine = function() local b = A.db('ritual').best; return b and b > 0 and ('Best: ' .. b .. (b == 1 and ' rune' or ' runes')) or 'Play' end,
   help = {
     '|cffffd040Watch the demon runes light up, then repeat them in the same order.|r Click them, press 1-4, or use the arrow keys (up Imp, right Voidwalker, down Succubus, left Felhunter).',
     ' ',

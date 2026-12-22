@@ -3,7 +3,8 @@
 // road, selling gives 60% back, enemies stay on the road, a champion at the gate costs five lives, towers hit with the
 // spells' real damage.
 // Also: right-click on an empty square builds nothing; New game asks first while a run is on; the best is kept after
-// every wave held; towers and enemies are drawn with frames used again; IsLive only while a wave comes.
+// every wave held; towers and enemies are drawn with frames used again; IsLive only while a wave comes; "new best!" only
+// for more waves than ever before; the DoTs tick as often as A.CAST says, the curse is A.CURSE_ELEMENTS_PCT.
 //   node tools/check-gate.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -207,6 +208,82 @@ end
 for (let i = 1; i <= 6 && !host.errors.length; i++) { host.call('GSHORT', 3); made.push(host.nodes.size); }
 console.log('objects after each game: ' + made.join(' '));
 if (made[5] - made[2] > 15) fail += 'the number of objects keeps growing: ' + made.join(' ') + '\n';
+host.run(`
+local A = __ADDON_NS
+local D = A.GateRules
+function GNEW()
+  local g = A.games.gate.obj
+  local function fall(held)
+    g:newGame()
+    local s = g.s
+    for w = 1, held do g:nextWave(); s.spawnQueue, s.enemies = {}, {}; g:OnUpdate(0.05) end
+    g:nextWave(); s.lives = 1
+    s.enemies = { { id = 999, kind = 'footman', d = D.TOTAL - 0.1, hp = 9, max = 9, dots = {} } }
+    g:OnUpdate(0.05)
+    if not s.done then error('should be over') end
+    for _, k in ipairs({ '1', 'U', 'SPACE' }) do if g:OnKey(k) then error(k .. ' is taken when it is over') end end
+    return g.banner:GetText():match('new best!') ~= nil
+  end
+  g.db.best = nil
+  if fall(0) then return 'no wave held is called a new best' end
+  if not fall(3) then return 'three waves, no "new best!": ' .. g.banner:GetText() end
+  if fall(3) or fall(2) then return 'not more than before, but called a new best' end
+  if not fall(4) or g.db.best ~= 4 then return 'four waves, no "new best!"' end
+  g:newGame(); local s = g.s
+  for w = 1, D.WAVES do g:nextWave(); s.spawnQueue, s.enemies = {}, {}; g:OnUpdate(0.05) end
+  return (s.won and g.banner:GetText():match('new best!') and g.banner:GetStringWidth() < 600) and 'ok' or 'all held: ' .. g.banner:GetText()
+end
+function GDATA()
+  local pct = A.CURSE_ELEMENTS_PCT or 10
+  for i, T in ipairs(D.TOWERS) do
+    local c = A.CAST[T.key]
+    if T.dot and (T.dot.ticks ~= c.ticks or T.dot.every ~= c.every or T.dot.tick ~= c.tick or T.dot == c) then return T.key .. ': not the ticks of A.CAST' end
+    if T.curse then
+      if math.abs(T.curse * 100 - pct) > 1e-9 or not T.note:find(' ' .. pct .. '%% more') then return 'the curse is not ' .. pct .. '%' end
+      local tip = A.games.gate.obj:towerTip(i)[3][1]
+      if pct == 10 and tip ~= '+10% damage taken (level 2: 15%, level 3: 21%)' then return tip end
+    end
+  end
+  -- a whole Corruption on one enemy, tick by tick
+  local s = D.new(); s.wave = 1
+  D.build(s, 3, 3, 1)
+  s.enemies = { { id = 1, kind = 'footman', d = 90, hp = 1e6, max = 1e6, dots = {} } }
+  D.update(s, 0.01); s.towers = {}
+  for i = 1, 400 do s.enemies[1].d = 90; D.update(s, 0.05) end
+  local c = A.CAST.corruption
+  return math.abs(1e6 - s.enemies[1].hp - c.tick * c.ticks) < 0.01 and 'ok' or 'a whole Corruption did ' .. (1e6 - s.enemies[1].hp)
+end
+`, '=gnew');
+{ const r = String(host.call('GNEW')); console.log('new best: ' + r); if (r !== 'ok') fail += 'new best: ' + r + '\n'; }
+{ const r = String(host.call('GDATA')); console.log('the numbers of the DoTs and the curse: ' + r); if (r !== 'ok') fail += 'the numbers of the DoTs and the curse: ' + r + '\n'; }
+host.run(`
+-- the tooltips promise what the towers do: Immolate and Corruption only take an enemy without theirs
+function GTIPS()
+  local g = __ADDON_NS.games.gate.obj
+  local D, K, C = __ADDON_NS.GateRules, __ADDON_NS.Kit, __ADDON_NS.CAST
+  local function tip(i) local t = {}; for _, l in ipairs(g:towerTip(i)) do t[#t + 1] = l[1] end; return table.concat(t, ' / ') end
+  local im, co, sb = tip(4), tip(3), tip(2)
+  local ticks = function(c) return c.ticks .. ' ticks of ' .. K.num(c.tick) .. ', one every ' .. c.every .. ' s' end
+  if im:match('damage every') or not im:find(K.num(D.TOWERS[4].hit) .. ' damage, then ' .. ticks(C.immolate), 1, true) or not im:match('one Immolate per enemy') then return im end
+  if not co:find(ticks(C.corruption), 1, true) or not co:match('One Corruption per enemy') then return co end
+  if not sb:match('damage every 3 s') then return sb end
+  -- and so it is: two Immolate towers, one enemy in range for a whole Immolate: one hit and its ticks
+  local s = D.new(); s.wave, s.gold = 1, 9999
+  D.build(s, 4, 3, 1); D.build(s, 4, 3, 3)
+  s.enemies = { { id = 1, kind = 'footman', d = 90, hp = 1e6, max = 1e6, dots = {} } }
+  for i = 1, 298 do s.enemies[1].d = 90; D.update(s, 0.05) end
+  local done, want = 1e6 - s.enemies[1].hp, D.TOWERS[4].hit + (C.immolate.ticks - 1) * C.immolate.tick
+  return math.abs(done - want) < 0.01 and 'ok' or 'two Immolate towers did ' .. done .. ', not ' .. want
+end
+`, '=texts');
+// the text about the picked tower ends above the Upgrade and Sell buttons
+host.run("function GINFO(i) local g = __ADDON_NS.games.gate.obj; if i == 1 then __ADDON_NS.open('gate'); g:newGame() end; g:OnKey(tostring(i)); return g.info.__id end; function GUP() return __ADDON_NS.games.gate.obj.upBtn.__id end");
+for (let i = 1; i <= 6; i++) {
+  const n = host.node(host.call('GINFO', i)); host.layout();
+  const s = host.effScale(n), up = host.node(host.call('GUP')).rect, m = host.measureNode(n, n.rect.w / s);
+  if (n.rect.b + n.rect.h - (m.h + 2 * m.lines) * s < up.b + up.h) fail += 'tower ' + i + ': its text runs into the buttons (' + m.lines + ' lines)\n';
+}
+{ const r = String(host.call('GTIPS')); console.log('what the tooltips promise: ' + r); if (r !== 'ok') fail += 'what the tooltips promise: ' + r + '\n'; }
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

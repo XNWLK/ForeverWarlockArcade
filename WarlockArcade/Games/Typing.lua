@@ -1,7 +1,8 @@
 -- Type to Cast: spell names fall towards the ground; type one to cast it. A finished word deals that spell's real
 -- damage (the sim's standard character; a damage-over-time spell or a channel only the ticks that land before the
--- 60 s fight ends) and costs its real mana. Life Tap gives mana back, Curse of the Elements adds 10% damage for the
--- rest of the fight. A word that reaches the ground costs a life. Only letters count - spaces type themselves.
+-- 60 s fight ends) and costs its real mana. Life Tap gives mana back, Curse of the Elements raises the damage for the
+-- rest of the fight. A word that reaches the ground costs a life. Only letters count - spaces type themselves. On a
+-- touch screen there are letter buttons below the board.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
@@ -15,7 +16,8 @@ Y.W, Y.H, Y.GROUND = 620, 470, 34
 Y.SPEEDS = { { name = 'Easy', x = 0.75 }, { name = 'Normal', x = 1 }, { name = 'Hard', x = 1.3 } }
 Y.WORDS = { 'shadowBolt', 'immolate', 'incinerate', 'searingPain', 'conflagrate', 'shadowburn', 'soulFire', 'hellfire', 'rainOfFire',
   'corruption', 'baneOfAgony', 'siphonLife', 'drainLife', 'drainSoul', 'wrack', 'deathCoil', 'curseOfElements', 'lifeTap' }
-Y.CURSE = 0.1                     -- Curse of the Elements: +10% magic damage taken
+Y.CURSE = A.CURSE_ELEMENTS_PCT / 100                     -- Curse of the Elements: magic damage taken
+local CURSE_TEXT = '+' .. K.dec(A.CURSE_ELEMENTS_PCT, 1) .. '% damage'
 
 -- what a spell deals when cast `left` seconds before the fight ends: the sim's standard character, crits at their chance
 function Y.damage(key, left)
@@ -25,8 +27,10 @@ function Y.damage(key, left)
   local tick = c and c.tick or (s.tickBase and (s.tickBase + (s.tickCoef or 0) * ch.sp)) or 0
   local every = c and c.every or s.tickEvery or 1
   local ticks = c and c.ticks or (s.duration and s.tickEvery and floor(s.duration / s.tickEvery + 0.5)) or 0
-  local landed = min(ticks, floor((left or Y.FIGHT) / every))
-  return direct * crit + tick * max(0, landed)
+  local landed = max(0, min(ticks, floor((left or Y.FIGHT) / every)))
+  local sum = tick * landed
+  if s.ramp then sum = 0; for i = 1, landed do sum = sum + tick * s.ramp[i] end end   -- Bane of Agony builds up
+  return direct * crit + sum
 end
 function Y.letters(name) return (name:upper():gsub('[^%u]', '')) end
 
@@ -129,6 +133,8 @@ function Y.accuracy(s) local all = s.typed + s.wrong; return all > 0 and 100 * s
 local G = {}
 G.__index = G
 local SW = 290
+local TOUCH_SCALE = 0.82                 -- on a touch screen the board and the panel make room for the letters
+local PAD = { 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM' }
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -142,7 +148,10 @@ function G.create(parent)
 end
 
 function G:build()
-  local f = self.f
+  local f = CreateFrame('Frame', nil, self.f)
+  f:SetSize(960, Y.H + 20)
+  f:SetPoint('TOP')
+  self.area = f
   local board = K.box(f, Y.W, Y.H, { 0.04, 0.03, 0.06 }, C.line, 2)
   board:SetPoint('TOPLEFT', 22, -14)
   board:SetClipsChildren(true)
@@ -202,6 +211,44 @@ function G:build()
   self:refreshSide()
 end
 
+-- the letters for a touch screen, in keyboard order below the board; built when first needed
+function G:buildPad()
+  local p = CreateFrame('Frame', nil, self.f)
+  local w, h, gap = 88, 60, 5
+  p:SetSize(10 * w + 9 * gap, 3 * h + 2 * gap)
+  p:SetPoint('BOTTOM', 0, 8)
+  self.keys = {}
+  local function key(label, x, row, width, press)
+    local b = K.button(p, width, h, label, nil, 'normal', #label > 1 and 15 or 24)
+    b:SetPoint('TOPLEFT', x, -(row - 1) * (h + gap))
+    b:HookScript('OnMouseDown', press)     -- at once, not when the finger is lifted
+    self.keys[label] = b
+  end
+  for row, letters in ipairs(PAD) do
+    local left = (row - 1) * (w + gap) / 2
+    for i = 1, #letters do
+      local c = letters:sub(i, i)
+      key(c, left + (i - 1) * (w + gap), row, w, function() self:typeLetter(c) end)
+    end
+  end
+  key('Let go', 8 * (w + gap), 3, 2 * w + gap, function() if self:IsLive() then Y.drop(self.s) end end)
+  self.pad = p
+end
+function G:showPad()
+  local on = A.touch and true or false
+  if on == self.padOn then return end
+  self.padOn = on
+  if on and not self.pad then self:buildPad() end
+  if self.pad then self.pad:SetShown(on) end
+  self.area:SetScale(on and TOUCH_SCALE or 1)
+  self:refreshSide()
+end
+function G:typeLetter(c)
+  if not self:IsLive() then return end
+  Y.type(self.s, c)
+  self:handle()
+end
+
 function G:wordView()
   local v = table.remove(self.pool)
   if not v then
@@ -240,7 +287,7 @@ function G:refreshSide()
   self.manaT:SetText(K.num(mana) .. ' / ' .. K.num(A.CHARACTER.maxMana))
   for i, d in ipairs(self.lifeDots) do local on = not s or i <= s.lives; d:SetDesaturated(not on); d:SetAlpha(on and 1 or 0.3) end
   self.accT:SetText(s and (string.format('%.0f%%', Y.accuracy(s)) .. '  /  ' .. s.combo .. ' (best ' .. s.maxCombo .. ')') or '-')
-  self.curseT:SetText(s and s.curse and 'Curse of the Elements: +10% damage' or '')
+  self.curseT:SetText(s and s.curse and ('Curse of the Elements: ' .. CURSE_TEXT) or '')
   local best = self.db.best and self.db.best[self.speedIndex]
   self.bestT:SetText(best and (K.num(best) .. ' DPS') or '-')
   local playing = s and not s.done
@@ -248,13 +295,20 @@ function G:refreshSide()
   self.start:SetShown(not playing)
   self.start:SetLabel(s and s.done and 'Play again' or 'Play')
   if playing then self.idle:SetText(''); self.idle2:SetText('')
-  elseif not s then self.idle:SetText('Type the spells before they land'); self.idle2:SetText('Press Play or Enter. Escape lets go of a word.') end
+  elseif not s then self.idle:SetText('Type the spells before they land'); self.idle2:SetText(self.padOn and 'Press Play, then tap the letters below.' or 'Press Play or Enter. Escape lets go of a word.') end
 end
 
-function G:Show() self.f:Show(); self:refreshSide() end
+function G:Show() self.f:Show(); self:showPad(); self:refreshSide() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:IsLive() return self.s ~= nil and not self.s.done end
 function G:OnPause() end   -- nothing is held: every letter is one press
+-- ends the fight without a result or a record: back to the start screen
+function G:Stop()
+  self.s = nil
+  self:clearViews()
+  self.pop:clear()
+  self:refreshSide()
+end
 function G:clearViews() for w, v in pairs(self.views) do v:Hide(); self.pool[#self.pool + 1] = v; self.views[w] = nil end end
 function G:play()
   self:clearViews()
@@ -271,12 +325,13 @@ function G:finish()
   if isNew then self.db.best[s.speed] = dps end
   self:clearViews()
   self.idle:SetText((isNew and 'New best! ' or '') .. K.num(dps) .. ' DPS')
-  self.idle2:SetText(s.lives <= 0 and 'Three spells reached the ground' or (s.cast .. ' spells cast, ' .. string.format('%.0f%%', Y.accuracy(s)) .. ' of your keys right'))
+  self.idle2:SetText(s.lives <= 0 and 'Three spells reached the ground' or (s.cast .. (s.cast == 1 and ' spell cast, ' or ' spells cast, ') .. string.format('%.0f%%', Y.accuracy(s)) .. ' of your keys right'))
   A.sound(s.lives <= 0 and 'lose' or 'win')
   self:refreshSide()
 end
 
 function G:OnUpdate(dt)
+  self:showPad()        -- the first touch can come any time
   self.pop:update(dt)
   local s = self.s
   if not s or s.done then return end
@@ -305,7 +360,7 @@ function G:handle()
     local x, y = w and (w.x + w.width / 2) or Y.W / 2, w and (w.y + 30) or 80
     if e.kind == 'hit' then self.pop:show(K.num(e.dmg), x, y, C.gold, 16, 0.8); A.sound('perfect'); changed = true
     elseif e.kind == 'tap' then self.pop:show('+' .. K.num(A.CHARACTER.tapMana) .. ' mana', x, y, C.chips, 15, 0.8); A.sound('coin'); changed = true
-    elseif e.kind == 'curse' then self.pop:show('+10% damage', x, y, C.shadow, 15, 0.8); A.sound('combo'); changed = true
+    elseif e.kind == 'curse' then self.pop:show(CURSE_TEXT, x, y, C.shadow, 15, 0.8); A.sound('combo'); changed = true
     elseif e.kind == 'oom' then self.pop:show('Not enough mana!', x, y, C.bad, 15, 0.9); A.sound('error'); changed = true
     elseif e.kind == 'ground' then self.pop:show('Lost a life', e.x, Y.GROUND + 24, C.bad, 15, 0.9); A.sound('miss'); changed = true
     elseif e.kind == 'wrong' then A.sound('tick'); changed = true
@@ -323,7 +378,7 @@ function G:OnKey(key)
     return false
   end
   if key == 'ESCAPE' then Y.drop(s); return true end
-  if #key == 1 and key:match('%a') then Y.type(s, key:upper()); self:handle(); return true end
+  if #key == 1 and key:match('%a') then self:typeLetter(key:upper()); return true end
   if key == 'SPACE' then return true end
   return false
 end
@@ -331,13 +386,18 @@ end
 A.RegisterGame({
   key = 'typing', name = 'Type to Cast', order = 12, ready = true, kind = 'action', icon = A.SPELLS.searingPain.id,
   tagline = 'Type the falling spells to cast them. Real damage, real mana.',
-  bestLine = function() local b = A.db('typing').best; local v = b and (b[3] or b[2] or b[1]); return v and ('Best: ' .. K.num(v) .. ' DPS') or 'Play' end,
+  -- the highest of the three speeds, and which one it was
+  bestLine = function()
+    local b, at = A.db('typing').best or {}, nil
+    for i in ipairs(Y.SPEEDS) do if b[i] and (not at or b[i] >= b[at]) then at = i end end
+    return at and b[at] > 0 and ('Best: ' .. K.num(b[at]) .. ' (' .. Y.SPEEDS[at].name .. ')') or 'Play'
+  end,
   help = {
-    '|cffffd040Type a falling spell\'s name to cast it.|r The first letter picks the lowest word starting with it; only letters count, spaces type themselves. Escape lets go of a word.',
+    '|cffffd040Type a falling spell\'s name to cast it.|r The first letter picks the lowest word starting with it; only letters count, spaces type themselves. Escape lets go of a word. On a touch screen, tap the letters below the board.',
     ' ',
-    'Every spell deals its real damage for the Forever Warlock Sim\'s standard character and costs its real mana. A damage-over-time spell or a channel only counts the ticks that land before the ' .. Y.FIGHT .. ' s fight ends - type them early.',
+    'Every spell deals its real damage for the Forever Warlock Sim\'s standard character and costs its real mana. A damage-over-time spell or a channel only counts the ticks that land before the ' .. Y.FIGHT .. ' s fight ends - type them early. Bane of Agony\'s last ticks are its strongest.',
     ' ',
-    '|cff4fa3ffLife Tap|r gives ' .. A.CHARACTER.tapMana .. ' mana back. |cffb37fffCurse of the Elements|r makes everything after it deal 10% more. Out of mana, a spell fizzles.',
+    '|cff4fa3ffLife Tap|r gives ' .. A.CHARACTER.tapMana .. ' mana back. |cffb37fffCurse of the Elements|r makes everything after it deal ' .. K.dec(A.CURSE_ELEMENTS_PCT, 1) .. '% more. Out of mana, a spell fizzles.',
     ' ',
     'A word that reaches the fire on the ground costs a life; three and the fight is over. The words fall faster as the fight goes on.',
   },

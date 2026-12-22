@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   let ctx = null, out = null, verb = null, last = {};
-  const OLD = { 856: 'click', 857: 'select', 839: 'open', 840: 'close', 891: 'coin', 888: 'win', 847: 'lose', 1202: 'card', 3081: 'crit' };
+  const OLD = { 856: 'click', 857: 'select', 839: 'open', 840: 'close', 891: 'coin', 888: 'win', 847: 'lose', 1202: 'card', 1221: 'crit', 1204: 'lock' };
 
   function init() {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -110,7 +110,8 @@
     if (!ctx || !c) return;
     const name = SOUNDS[what] ? what : OLD[what];
     if (!name) return;
-    if (ctx.state === 'suspended') ctx.resume();
+    // suspended before the first click, "interrupted" on an iPhone after a call
+    if (ctx.state !== 'running') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
     // the same sound twice within 30 ms (a burst of events in one frame) plays once
     const t = ctx.currentTime;
     if (last[name] !== undefined && t - last[name] < 0.03) return;

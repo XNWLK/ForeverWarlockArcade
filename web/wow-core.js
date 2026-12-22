@@ -53,6 +53,8 @@
     //       soundFile(path), meta {}, combat (start in combat),
     //       onSave(state): '' = saving works, 'other' = another tab has saved, 'failed' = the storage takes nothing,
     //       'unreadable' = the save could not be read (kept as this.backupKey), 'locked' = and could not be kept either
+    //       page {touch, calm, canFull, full}: what the arcade may ask about the page (__webPage in web/wow.lua),
+    //       onPage(what, value): what it tells the page: 'full' = full screen on or off, 'live' = a round is running
     constructor(opts) {
       this.o = opts; this.f = opts.fengari;
       this.nodes = new Map(); this.tops = new Set(); this.visible = []; this.dirty = true; this.layoutPass = 0; this.walkedPass = -1;
@@ -174,7 +176,7 @@
         clip(id, v) { set(id, 'clip', v); },
         tex(id, path) { const n = H.nodes.get(id); if (n) { n.tex = path; n.color = null; n.gradient = null; n.v++; H.dirty = true; } },
         color(id, r, g, b, a) { const n = H.nodes.get(id); if (n) { n.color = [r, g, b, a]; n.tex = ''; n.gradient = null; n.v++; H.dirty = true; } },
-        vcolor(id, r, g, b, a) { set(id, 'vcolor', [r, g, b, a]); },
+        vcolor(id, r, g, b, a) { const n = H.nodes.get(id); if (n) n.gradient = null; set(id, 'vcolor', [r, g, b, a]); },   // it takes the place of a gradient
         coords(id, l, r, t, b) { set(id, 'coords', [l, r, t, b]); },
         rot(id, r) { set(id, 'rot', r); },
         slice(id, l, t, r, b) { set(id, 'slice', [l, t, r, b]); },
@@ -214,6 +216,7 @@
         },
         mod(k) { return !!H.mods[k]; },
         combat() { return H.combat; },
+        typing() { return !!H.typing; },   // a text box of the game has the keyboard (the checks set it)
         violation(t) { H.violations.push(t); },
         unhover(id) { if (H.hover === id) { H.hover = 0; H.dirty = true; } },
         now() { return H.o.now(); },
@@ -226,6 +229,8 @@
         soundFile(p) { if (H.o.soundFile) H.o.soundFile(p); },
         chat(t) { H.chat.push(t); if (H.o.onChat) H.o.onChat(t); },
         err(t) { H.error(t); },
+        page(what) { return (H.o.page || {})[what] || false; },
+        tellPage(what, v) { if (H.o.onPage) H.o.onPage(what, v); },
         meta(field) { return (H.o.meta || {})[field] || null; },
       };
     }
@@ -331,7 +336,7 @@
     boot(addon, files, savedNames, readFile) {
       this.addon = addon; this.savedNames = savedNames || [];
       if (!this.run(readFile('web/wow.lua'), '@web/wow.lua')) return false;
-      this.run('__ADDON_NS = {}', '=ns');
+      this.run('__ADDON_NS = { page = WOW_WEB and __webPage or nil }', '=ns');
       const saved = this.o.storage && this.o.storage.get('saved:' + addon);
       this.storedText = saved || null;
       if (saved && this.call('__webLoadSaved', saved) !== true) this.keepUnreadable(saved);

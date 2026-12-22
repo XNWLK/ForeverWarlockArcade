@@ -87,7 +87,7 @@ function G.create(parent)
   g.f = CreateFrame('Frame', nil, parent)
   g.f:SetAllPoints()
   g.db = A.db('push')
-  g.tiles, g.shards = {}, {}
+  g.tiles, g.shards, g.kept = {}, {}, {}
   g:build()
   g.f:Hide()
   return g
@@ -97,7 +97,7 @@ function G:build()
   local f = self.f
   self.title = K.text(f, 22, C.gold, 'LEFT', K.FONT_TITLE); self.title:SetPoint('TOPLEFT', 22, -16)
   self.sub = K.text(f, 12, C.dim, 'LEFT'); self.sub:SetPoint('TOPLEFT', 22, -46)
-  self.sub:SetText('Push every soul shard onto a pentagram. One at a time - and you cannot pull.')
+  self:tell(nil)
   self.area = K.box(f, AW + 16, AH + 16, { 0.04, 0.03, 0.06 }, C.line, 2)
   self.area:SetPoint('TOPLEFT', 22, -70)
   self.layer = CreateFrame('Frame', nil, self.area)
@@ -144,10 +144,21 @@ function G:build()
   self.nextBtn:SetPoint('BOTTOMLEFT', 14, 14)
 end
 
+-- opens a ritual from its beginning. A started one is put aside: Undo, as the first thing after, brings it back
+-- (so neither Start again nor R nor another ritual's button has to ask)
 function G:open(n)
-  self.s = P.load(n)
+  self:tell(nil)
+  local old = self.s
+  if old and old.moves > 0 and not old.done then self.kept[old.level] = old end
+  local s = P.load(n)
+  s.fresh = true      -- no step yet: Undo can still bring the abandoned try back
+  self:show(s)
+  A.sound('open')
+end
+function G:show(s)
+  local n = s.level
+  self.s = s
   self.db.level = n
-  local s = self.s
   self.cs = min(64, floor(AW / s.w), floor(AH / s.h))
   self.x0 = 8 + (AW - s.w * self.cs) / 2
   self.y0 = -8 - (AH - s.h * self.cs) / 2
@@ -190,7 +201,6 @@ function G:open(n)
   self.me:SetSize(self.cs - 8, self.cs - 8)
   self:placeAll(false)
   self.done:SetText('')
-  A.sound('open')
   self:refresh()
 end
 -- the shards: one frame each, so a push can slide
@@ -233,27 +243,49 @@ function G:placeAll(slide)
   if slide and self.meX then
     local fx, fy = self.meX, self.meY
     K.tween(self.me, 0.08, function(f) self.me:ClearAllPoints(); self.me:SetPoint('CENTER', self.area, 'TOPLEFT', K.lerp(fx, tx, f), K.lerp(fy, ty, f)) end)
-  else self.me:ClearAllPoints(); self.me:SetPoint('CENTER', self.area, 'TOPLEFT', tx, ty) end
+  else K.tweens[self.me] = nil; self.me:ClearAllPoints(); self.me:SetPoint('CENTER', self.area, 'TOPLEFT', tx, ty) end
   self.meX, self.meY = tx, ty
 end
 function G:Show() self.f:Show(); if not self.s then self:open(self.db.level or 1) else self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 
+-- the line under the title: a message, or what to do
+function G:tell(text)
+  local c = text and C.bad or C.dim
+  self.sub:SetText(text or 'Push every soul shard onto a pentagram. One at a time - and you cannot pull.')
+  self.sub:SetTextColor(c[1], c[2], c[3])
+end
 function G:step(dir)
   local s = self.s
   local r = P.move(s, dir)
-  if not r then return end
+  if not r then
+    if s.done then return end
+    local d = P.DIRS[dir]
+    local x, y = s.px + d[1], s.py + d[2]
+    if s.boxes[y * 100 + x] then
+      self:tell(s.boxes[(y + d[2]) * 100 + x + d[1]] and 'Blocked - you can push only one shard at a time.' or 'Blocked - there is a wall behind that shard.')
+      A.sound('error')
+    end
+    return
+  end
+  s.fresh = nil
+  self:tell(nil)
   A.sound(r == 'push' and 'place' or 'tick')
   self:placeAll(true)
   if s.done then self:finish() end
   self:refresh()
 end
 function G:undo()
-  if P.undo(self.s) then A.sound('flip'); self.done:SetText(''); self:placeAll(false); self:refresh() end
+  self:tell(nil)
+  local s = self.s
+  local kept = s.fresh and self.kept[s.level]
+  if kept then self.kept[s.level] = nil; A.sound('flip'); self:show(kept)
+  elseif P.undo(s) then A.sound('flip'); self.done:SetText(''); self:placeAll(false); self:refresh() end
 end
 function G:finish()
   local s = self.s
   local stars = P.stars(s.level, s.moves)
+  self.kept[s.level] = nil
   self.db.best = self.db.best or {}
   self.db.stars = self.db.stars or {}
   self.db.best[s.level] = min(self.db.best[s.level] or 9999, s.moves)
@@ -275,7 +307,9 @@ function G:refresh()
   self.parT:SetText(lv.par .. ' moves (two stars at ' .. floor(lv.par * 1.5 + 0.5) .. ')')
   local best = self.db.best and self.db.best[s.level]
   self.bestT:SetText(best and (best .. ' moves') or '-')
-  self.undoBtn:SetEnabled(#s.history > 0)
+  local back = s.fresh and self.kept[s.level]
+  self.undoBtn:SetLabel(back and 'Undo restart' or 'Undo')
+  self.undoBtn:SetEnabled(#s.history > 0 or back and true or false)
   self.nextBtn:SetEnabled(s.done and s.level < #P.LEVELS)
 end
 
@@ -300,7 +334,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Push every soul shard onto a pentagram.|r Arrow keys or W A S D to walk; walking into a shard pushes it - one at a time, and you cannot pull it back.',
     ' ',
-    'Backspace or U undoes a step, R starts the ritual again. Eight rituals; finishing one in the fewest moves found gives three stars, within half as many again two.',
+    'Backspace or U undoes a step, R starts the ritual again (U right after that brings your moves back). Eight rituals. The fewest moves found give three stars, up to half as many more give two.',
   },
   create = function(parent) return G.create(parent) end,
 })

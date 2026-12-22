@@ -1,5 +1,5 @@
 -- Warlock Ware: micro-games of a few seconds each, one after another, faster and faster. Four lives.
--- The micro-games use the sim's numbers where they have any: the 1.5 s global cooldown, Shadow Bolt's cast time, the
+-- The micro-games use the sim's numbers where they have any: Shadow Bolt's cast time, the
 -- 0.4 s spell queue window, DoT durations, which spell is instant / a DoT / Fire, how hard each one hits (A.CAST).
 local ADDON, A = ...
 local K = A.Kit
@@ -11,6 +11,10 @@ G.__index = G
 local SW, SH = 760, 420            -- the stage where a micro-game plays
 local LIVES = 4
 local SHADOW_TRANCE = 17941
+local GRACE = 0.6                  -- after the last life: a Space still mashed for "Queue it!" does not start a new run
+
+-- a wrong click: lost, and the line below says what it should have been
+local function wrong(g, m, text) m.result, m.told = 'lose', true; g:say(text) end
 
 -- each micro-game: title, length in seconds at speed 1, setup(g, m), and update / click / key handlers.
 -- m.result = 'win' or 'lose' ends it early; when the time runs out it is a loss unless m.winOnTimeout.
@@ -42,7 +46,7 @@ micro({ key = 'tap', title = 'Life Tap!', time = 3, least = 1.2,
     end
     g:say('Out of mana - click Life Tap')
   end,
-  click = function(g, m, b) m.result = b.key == 'lifeTap' and 'win' or 'lose' end,
+  click = function(g, m, b) if b.key == 'lifeTap' then m.result = 'win' else wrong(g, m, 'That was ' .. A.SPELLS[b.key].name .. ', not Life Tap') end end,
 })
 
 micro({ key = 'queue', title = 'Queue it!', time = 4.5, least = 1, setup = function(g, m)
@@ -122,17 +126,18 @@ micro({ key = 'refresh', title = 'Refresh!', time = 3.5, least = 1.2, setup = fu
       if b == m.low and left <= 0 and not m.result then m.result = 'lose'; g:say(A.SPELLS[b.key].name .. ' fell off') end
     end
   end,
-  click = function(g, m, b) m.result = b == m.low and 'win' or 'lose' end,
+  click = function(g, m, b) if b == m.low then m.result = 'win' else wrong(g, m, 'It was ' .. A.SPELLS[m.low.key].name) end end,
 })
 
--- "pick the ..." with the sim's spell data
+-- "pick the ..." with the sim's spell data. A channel (Drain Life) is neither really instant nor a cast, and ticks
+-- without being a DoT: it is not among the three where that would matter (plain)
 local QUESTIONS = {
-  { text = 'Click the instant spell', ok = function(k) return A.CAST[k].cast == 0 end },
-  { text = 'Click the spell with a cast time', ok = function(k) return A.CAST[k].cast > 0 end },
-  { text = 'Click the damage over time spell', ok = function(k) return A.CAST[k].tick ~= nil end },
+  { text = 'Click the instant spell', plain = true, ok = function(k) return A.CAST[k].cast == 0 end },
+  { text = 'Click the spell with a cast time', plain = true, ok = function(k) return A.CAST[k].cast > 0 end },
+  { text = 'Click the damage over time spell', plain = true, ok = function(k) return A.CAST[k].tick ~= nil end },
   { text = 'Click the Fire spell', ok = function(k) return A.SPELLS[k].school == 'fire' end },
   { text = 'Click the Shadow spell', ok = function(k) return A.SPELLS[k].school == 'shadow' end },
-  { text = 'Click the spell that hits hardest in one cast', best = function(k) local c = A.CAST[k]; return (c.direct or 0) + (c.tick and c.tick * c.ticks or 0) end },
+  { text = 'Click the spell that deals the most damage per cast, all ticks included', best = function(k) local c = A.CAST[k]; return (c.direct or 0) + (c.tick and c.tick * c.ticks or 0) end },
   { text = 'Click the spell that costs the most mana', best = function(k) return A.CAST[k].cost end },
 }
 micro({ key = 'pick', title = 'Pick it!', time = 4, least = 1.6, setup = function(g, m)
@@ -145,7 +150,7 @@ micro({ key = 'pick', title = 'Pick it!', time = 4, least = 1.6, setup = functio
       K.shuffle(all)
       picks = { all[1], all[2], all[3] }
       local good = 0
-      if q.ok then for _, k in ipairs(picks) do if q.ok(k) then good = good + 1 end end
+      if q.ok then for _, k in ipairs(picks) do if q.plain and A.SPELLS[k].kind == 'channel' then good = 9 elseif q.ok(k) then good = good + 1 end end
       else
         local vals = {}
         for i, k in ipairs(picks) do vals[i] = q.best(k) end
@@ -167,17 +172,15 @@ micro({ key = 'pick', title = 'Pick it!', time = 4, least = 1.6, setup = functio
       b.icon:SetTexture(K.spellTexture(A.SPELLS[picks[i]].id)); b.name:SetText(A.SPELLS[picks[i]].name)
       b:ClearAllPoints(); b:SetPoint('CENTER', m.f, 'CENTER', (i - 2) * 170, 10); b:Show()
     end
-    if q.best then
-      local best, bv
-      for _, k in ipairs(picks) do local v = q.best(k); if not bv or v > bv then best, bv = k, v end end
-      m.answer = best
-    end
+    local best, bv
+    for _, k in ipairs(picks) do local v = q.best and q.best(k) or q.ok and q.ok(k) and 1 or 0; if not bv or v > bv then best, bv = k, v end end
+    m.answer = best
     g:say(q.text)
   end,
   click = function(g, m, b)
     local right
     if m.q.ok then right = m.q.ok(b.key) else right = b.key == m.answer end
-    m.result = right and 'win' or 'lose'
+    if right then m.result = 'win' else wrong(g, m, 'It was ' .. A.SPELLS[m.answer].name) end
   end,
 })
 
@@ -221,7 +224,7 @@ micro({ key = 'bomb', title = 'Living Bomb!', time = 3, least = 1, setup = funct
     m.safe = side == 1 and 3 or 1
     g:place(m)
     m.winOnTimeout = false
-    g:say('You are the bomb! Get out of the raid: click the safe spot or press Left / Right')
+    g:say('Get out of the red circle: click the box outside it or press Left / Right')
   end,
   go = function(g, m, i)
     if m.result then return end
@@ -307,7 +310,7 @@ function G:nextMicro()
   local key = self:pickKey()
   local m = self:microFrame(key)
   for _, p in ipairs(m.parts or {}) do p:Hide() end
-  m.t, m.result, m.shown, m.winOnTimeout = 0, nil, nil, nil
+  m.t, m.result, m.told, m.shown, m.winOnTimeout = 0, nil, nil, nil, nil
   self.m = m
   self.phase, self.phaseT = 'ready', 0.85 / self.speed ^ 0.5
   self.big:SetText(m.def.title)
@@ -332,13 +335,25 @@ end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:IsLive() return self.phase ~= nil and self.phase ~= 'over' end
 function G:OnPause() end   -- nothing is held: everything here is one click or press
+-- ends the run without a result: back to the start screen (the best is saved as the run goes)
+function G:Stop()
+  for _, m in pairs(self.micros) do m.f:Hide() end
+  self.phase, self.m, self.cleared, self.lifeLeft, self.speed, self.flashT, self.deadT = nil, nil, nil, nil, nil, nil, nil
+  self.flash:SetColorTexture(1, 1, 1, 0)
+  self.fuse:SetWidth(1)
+  self.big:Hide()
+  self.big:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+  self:say('')
+  self:refresh()
+  self:showStart()
+end
 
 function G:showStart()
   local o = self.overlay
   if self.phase == 'over' then
     local isNew = self.cleared > (self.bestBefore or 0)
     o.title:SetText('Out of soul shards')
-    o.body:SetText('|cffffd040' .. self.cleared .. ' micro-games cleared|r' .. (isNew and '  |cff60ff60new best!|r' or '') .. '|n|nTop speed: ' .. K.dec(self.speed, 2) .. 'x')
+    o.body:SetText('|cffffd040' .. self.cleared .. (self.cleared == 1 and ' micro-game' or ' micro-games') .. ' cleared|r' .. (isNew and '  |cff60ff60new best!|r' or '') .. '|n|nTop speed: ' .. K.dec(self.speed, 2) .. 'x')
     o.go:SetLabel('Again')
   else
     o.title:SetText('Warlock Ware')
@@ -350,7 +365,7 @@ end
 
 function G:finish(won)
   local m = self.m
-  self.phase, self.phaseT = 'result', 0.75 / self.speed ^ 0.5
+  self.phase, self.phaseT = 'result', max(0.75 / self.speed ^ 0.5, m.told and 1.1 or 0)   -- time to read the right answer
   self.big:SetText(won and 'Nice!' or 'Oops!')
   self.big:SetTextColor(won and C.good[1] or C.bad[1], won and C.good[2] or C.bad[2], won and C.good[3] or C.bad[3])
   self.big:Show()
@@ -369,6 +384,7 @@ function G:finish(won)
 end
 
 function G:OnUpdate(dt)
+  if self.deadT then self.deadT = self.deadT - dt; if self.deadT <= 0 then self.deadT = nil end end
   if self.flashT then
     self.flashT = self.flashT - dt
     local c = self.flashColor
@@ -395,14 +411,14 @@ function G:OnUpdate(dt)
     if m.result then self:finish(m.result == 'win') end
   elseif self.phase == 'result' then
     if self.phaseT <= 0 then
-      if self.lifeLeft <= 0 then self.phase = 'over'; self:showStart() else self:nextMicro() end
+      if self.lifeLeft <= 0 then self.phase, self.deadT = 'over', GRACE; self:showStart() else self:nextMicro() end
     end
   end
 end
 
 function G:OnKey(key)
   if self.overlay:IsShown() then
-    if key == 'ENTER' or key == 'SPACE' then self:start(); return true end
+    if key == 'ENTER' or key == 'SPACE' then if not self.deadT then self:start() end; return true end
     return false
   end
   local m = self.m
@@ -419,7 +435,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Tiny challenges, one after another, a few seconds each.|r A word tells you what to do - be quick!',
     ' ',
-    'Life Tap! (click the right icon), Queue it! (press in the last 0.4 s of a Shadow Bolt - the spell queue window), Catch the proc! (click Shadow Trance before it fades), Refresh! (click the DoT about to fall off), Pick it! (the instant spell, the DoT, the Fire spell, the hardest hitter...), Drain Soul! (click fast), Living Bomb! (get out of the fire).',
+    'Life Tap! (click the right icon), Queue it! (press in the last 0.4 s of a Shadow Bolt - the spell queue window), Catch the proc! (click Shadow Trance before it fades), Refresh! (click the DoT about to fall off), Pick it! (the instant spell, the DoT, the Fire spell, the most damage per cast...), Drain Soul! (click fast), Living Bomb! (get out of the red circle).',
     ' ',
     'Miss one and you lose a soul shard; ' .. LIVES .. ' shards in all. Every 4 cleared, it gets faster.',
   },

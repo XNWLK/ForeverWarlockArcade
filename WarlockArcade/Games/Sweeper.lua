@@ -123,7 +123,7 @@ function G:build()
   self.bestT = stat(-124, 'Best time at this size', 15, C.dim)
   self.sizeBtns = {}
   for i, z in ipairs(S.SIZES) do
-    local b = K.button(side, 84, 28, z.name, function() self.size = i; self.db.size = i; self:newGame() end, 'normal', 12)
+    local b = K.button(side, 84, 28, z.name, function() self:ask(i) end, 'normal', 12)
     b:SetPoint('TOPLEFT', 14 + (i - 1) * 90, -178)
     self.sizeBtns[i] = b
   end
@@ -132,7 +132,7 @@ function G:build()
   local note = K.text(side, 11, C.dim, 'LEFT'); note:SetPoint('TOPLEFT', 14, -266); note:SetPoint('TOPRIGHT', -12, -266); note:SetWordWrap(true); note:SetSpacing(2)
   note:SetText('Left-click opens a square, right-click (or Flag mode) puts a Banish sigil on it. Click a number with all its sigils placed to open the rest around it. The first square is always safe.')
   self.msg = K.text(side, 15, C.gold, 'CENTER'); self.msg:SetPoint('BOTTOM', 0, 72)
-  self.newBtn = K.button(side, 262, 40, 'New game', function() self:newGame() end, 'orange', 15)
+  self.newBtn = K.button(side, 262, 40, 'New game', function() self:ask('new') end, 'orange', 15)
   self.newBtn:SetPoint('BOTTOMLEFT', 14, 14)
 end
 
@@ -151,7 +151,28 @@ function G:cellView(i)
   return v
 end
 
+-- a new board (which = 'new') or another size (which = its number): while one is being played it takes a second click or
+-- press within 3 seconds
+function G:ask(which)
+  local s = self.s
+  if s and s.started and not s.done and self.sure ~= which then self:arm(which); return end
+  if which ~= 'new' then self.size = which; self.db.size = which end
+  self:newGame()
+end
+function G:arm(which)
+  self.sure, self.sureLeft = which, 3
+  self:paintButtons()
+end
+function G:paintButtons()
+  self.newBtn:SetLabel(self.sure == 'new' and 'Sure?' or 'New game')
+  self.newBtn:SetStyle(self.sure == 'new' and 'red' or 'orange')
+  for i, b in ipairs(self.sizeBtns) do
+    b:SetLabel(self.sure == i and 'Sure?' or S.SIZES[i].name)
+    b:SetStyle(self.sure == i and 'red' or i == self.size and 'gold' or 'normal')
+  end
+end
 function G:newGame()
+  self:arm(nil)
   local z = S.SIZES[self.size]
   self.s = S.new(self.size)
   local cs = z.cell
@@ -173,7 +194,7 @@ function G:newGame()
   self:refreshSide()
 end
 function G:Show() self.f:Show(); if not self.s then self:newGame() else self:refreshSide() end end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.nDown = nil; self:arm(nil) end
 
 function G:click(r, c, button)
   local s = self.s
@@ -242,12 +263,13 @@ function G:refreshSide()
   self.timeT:SetText(K.dec(s.t, 1) .. ' s')
   local best = self.db.best and self.db.best[self.size]
   self.bestT:SetText(best and (K.dec(best, 1) .. ' s') or '-')
-  for i, b in ipairs(self.sizeBtns) do b:SetStyle(i == self.size and 'gold' or 'normal') end
+  self:paintButtons()
   self.flagBtn:SetLabel(self.flagMode and 'Flag mode: on (clicks place sigils)' or 'Flag mode: off')
   self.flagBtn:SetStyle(self.flagMode and 'blue' or 'normal')
 end
 
 function G:OnUpdate(dt)
+  if self.sure then self.sureLeft = self.sureLeft - dt; if self.sureLeft <= 0 then self.nDown = nil; self:arm(nil) end end
   local s = self.s
   if s and s.started and not s.done then
     S.update(s, dt)
@@ -257,9 +279,15 @@ function G:OnUpdate(dt)
 end
 function G:OnKey(key)
   if key == 'F' then self.flagMode = not self.flagMode; self:refreshSide(); return true end
-  if key == 'N' then self:newGame(); return true end
+  if key == 'N' then if not self.nDown then self.nDown = true; self:ask('new') end; return true end
   return false
 end
+-- a held N counts once
+function G:OnKeyUp(key) if key == 'N' then self.nDown = nil end end
+function G:OnPause() self.nDown = nil end
+-- while a board is being played the clock counts: a pause stops it and covers the board, or it could be read for free
+function G:IsLive() local s = self.s; return s ~= nil and s.started and not s.done end
+G.pauseHides = true
 
 A.RegisterGame({
   key = 'sweeper', name = 'Felsweeper', order = 14, ready = true, kind = 'puzzle', icon = A.SPELLS.shadowburn.id,
@@ -270,7 +298,7 @@ A.RegisterGame({
     ' ',
     'Left-click opens a square. Right-click - or Flag mode (F), or Shift-click - puts a Banish sigil on a square you think hides an Infernal. Click a number whose sigils are all placed to open the rest around it.',
     ' ',
-    'The first square is always safe and opens an area. Three sizes; the best time of each is kept. N starts a new game.',
+    'The first square is always safe and opens an area. Three sizes; the best time of each is kept. N starts a new game (twice while you are playing one).',
   },
   create = function(parent) return G.create(parent) end,
 })

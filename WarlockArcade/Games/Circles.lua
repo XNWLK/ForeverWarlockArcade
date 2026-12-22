@@ -263,9 +263,7 @@ end
 
 -- keys: two, so one can be held through a cast while the other taps the next circle; saved in db.keys once changed
 function G:loadKeys()
-  self.keys = {}
-  local saved = type(self.db.keys) == 'table' and self.db.keys or {}
-  for i, k in ipairs(O.KEYS) do self.keys[i] = type(saved[i]) == 'string' and saved[i] or k end
+  self.keys = T.readKeys(self.db.keys, O.KEYS)
 end
 function G:buildKeys()
   local p = K.box(self.f, SW, O.H, { 0.07, 0.05, 0.1, 0.98 }, C.line, 1)
@@ -283,10 +281,11 @@ function G:buildKeys()
     b:SetPoint('TOPRIGHT', -14, y)
     p.rows[i] = b
   end
-  local def = K.button(p, 124, 32, 'Defaults', function() self.binding = nil; self.db.keys = nil; self:loadKeys(); self:refreshKeys(); A.sound('select') end, 'normal', 13)
+  local def = K.button(p, 124, 32, 'Defaults', function() self.binding = nil; self.db.keys = nil; self:loadKeys(); self.keysPanel.msg:SetText(''); self:refreshKeys(); A.sound('select') end, 'normal', 13)
   def:SetPoint('BOTTOMLEFT', 14, 14)
   local done = K.button(p, 124, 32, 'Done', function() self:closeKeys() end, 'blue', 13)
   done:SetPoint('BOTTOMRIGHT', -14, 14)
+  p.msg = K.text(p, 11, C.flame, 'CENTER'); p.msg:SetPoint('BOTTOMLEFT', 14, 56); p.msg:SetPoint('BOTTOMRIGHT', -14, 56); p.msg:SetWordWrap(true)
   p:Hide()
   self.keysPanel = p
 end
@@ -300,6 +299,7 @@ end
 function G:openKeys()
   if self.s and not self.s.done then return end
   self.binding = nil
+  self.keysPanel.msg:SetText('')
   self.keysPanel:Show()
   self:refreshKeys()
   A.sound('open')
@@ -311,12 +311,15 @@ function G:closeKeys()
 end
 function G:startBinding(i)
   if self.binding == i then self.binding = nil else self.binding = i end
+  self.keysPanel.msg:SetText('')
   self:refreshKeys()
   A.sound('select')
 end
 function G:bindKey(key)
+  if T.NOT_KEYS[key] then self.keysPanel.msg:SetText(T.NOT_TEXT); return end   -- goes on waiting for a key
   local i = self.binding
   self.binding = nil
+  self.keysPanel.msg:SetText('')
   if key ~= 'ESCAPE' and key ~= self.keys[i] then
     local other = 3 - i
     if self.keys[other] == key then self.keys[other] = self.keys[i] end   -- taken by the other one: they swap
@@ -364,6 +367,15 @@ end
 function G:clearViews()
   for o, v in pairs(self.views) do v:Hide(); self.pool[#self.pool + 1] = v; self.views[o] = nil end
 end
+-- ends the song without a result and without a record: back to the start screen
+function G:Stop()
+  if not self:IsLive() then return end
+  self.s = nil
+  self.held = {}
+  self:clearViews()
+  self.pop:clear()
+  self:refreshSide()
+end
 function G:play()
   if self.keysPanel:IsShown() then self:closeKeys() end
   self:clearViews()
@@ -374,17 +386,19 @@ function G:play()
   A.sound('open')
   self:refreshSide()
 end
--- src: 'MOUSE' or a key; each one counts once while it is down
+-- src: 'MOUSE' or a key; a key counts once while it is down, on the board every finger (or mouse button) counts, so that
+-- one can hold a cast while the next taps on
 function G:press(src)
   local s = self.s
-  if not s or s.done or self.held[src] then return end
-  self.held[src] = true
+  if not s or s.done or (self.held[src] and src ~= 'MOUSE') then return end
+  self.held[src] = (self.held[src] or 0) + 1
   local x, y = self:cursorOnBoard()
   O.press(s, x, y)
 end
 function G:release(src)
-  if not self.held[src] then return end
-  self.held[src] = nil
+  local n = self.held[src]
+  if not n then return end
+  self.held[src] = n > 1 and n - 1 or nil
   if self.s then O.release(self.s) end
 end
 
@@ -534,7 +548,7 @@ function G:OnKeyUp(key) self:release(key) end
 A.RegisterGame({
   key = 'circles', name = 'Soul Circles', order = 9, ready = true, icon = A.SPELLS.hellfire.id,
   tagline = 'Click the spells as the rings close in. Your aim is your DPS.',
-  bestLine = function() local b = A.db('circles').best; local v = b and (b[3] or b[2] or b[1]); return v and ('Best: ' .. K.num(v) .. ' DPS') or 'Play' end,
+  bestLine = function() return T.bestLine(A.db('circles').best, O.SPEEDS) end,
   help = {
     '|cffffd040Click each circle as its ring closes in on it.|r Or point at it and press Z or X (Change keys picks others). The numbers show the order.',
     ' ',

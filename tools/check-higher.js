@@ -2,6 +2,7 @@
 // Fails on Lua errors, a covered button, "nil" on screen, a pair of cards too close to call, or a card without a number.
 // The best streak must be saved after every right guess (the page can be closed any time), and "new best!" at the end
 // must mean better than before this streak.
+// The card whose number was just shown never comes straight back.
 //   node tools/check-higher.js [games=30]
 const { boot } = require('./host.js');
 const GAMES = +process.argv[2] || 30;
@@ -54,6 +55,32 @@ for (let g = 0; g < GAMES && !host.errors.length; g++) {
   if (isNew === 'true') news++;
   streaks.push(+String(host.call('HINFO')).split(' ')[0]);
 }
+// Demonic Brand has its own picture, not the pet's
+host.run(`
+local A = __ADDON_NS
+function HBRAND()
+  local n = 0
+  for _, x in ipairs(A.HigherLowerRules.pool('spell')) do if x.title == 'Demonic Brand' then n = n + 1; if x.icon ~= A.TALENTS.demonicBrand.spell then return 'has the icon ' .. tostring(x.icon) end end end
+  return n > 0 and 'ok' or 'is not among the cards'
+end
+function HBACK(n)
+  local s, back, topics = A.HigherLowerRules.new(7), 0, 0
+  for i = 1, n do
+    local left, topic = s.left, s.topic
+    A.HigherLowerRules.guess(s, s.right.value >= s.left.value and 'higher' or 'lower')
+    A.HigherLowerRules.advance(s)
+    if s.topic == topic and s.right == left then back = back + 1 end
+    if s.topic ~= topic then topics = topics + 1 end
+    if s.right == s.left or s.right.value == s.left.value then return 'two equal cards' end
+  end
+  return topics < n / (A.HigherLowerRules.PER_TOPIC * 1.3) and 'topics change too seldom: ' .. topics or topics > n / A.HigherLowerRules.PER_TOPIC * 1.3 and 'topics change too often: ' .. topics or back .. ' came back'
+end
+`, '=hbrand');
+const brand = String(host.call('HBRAND'));
+if (brand !== 'ok') { console.log('FAIL: Demonic Brand ' + brand); process.exit(1); }
+const back = String(host.call('HBACK', 8000));
+console.log('of 8000 cards, the one just shown: ' + back);
+if (back !== '0 came back') { console.log('FAIL: cards just shown: ' + back); process.exit(1); }
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (lost.length) { console.log('FAIL: the best streak\n  ' + lost.slice(0, 8).join('\n  ')); process.exit(1); }
 if (!news || news === streaks.length) { console.log('FAIL: "new best!" after ' + news + ' of ' + streaks.length + ' games'); process.exit(1); }

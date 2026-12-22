@@ -41,7 +41,7 @@ function H.pool(topic)
     for _, r in ipairs(RES.spells) do
       local s = A.SPELLS[r.spell]
       local pet = r.spell:match('^pet:')
-      local icon = s and s.id or (RES.builds[r.build] and RES.builds[r.build].pet and A.PETS[RES.builds[r.build].pet] and A.PETS[RES.builds[r.build].pet].spell)
+      local icon = r.icon or s and s.id or (RES.builds[r.build] and RES.builds[r.build].pet and A.PETS[RES.builds[r.build].pet] and A.PETS[RES.builds[r.build].pet].spell)
       list[#list + 1] = { title = r.name, sub = 'in ' .. buildName(r.build), icon = icon, value = r.dmg, pet = pet and true or nil }
     end
   elseif topic == 'weight' then
@@ -65,14 +65,13 @@ function H.pool(topic)
   pools[topic] = list
   return list
 end
--- a card of the topic that differs clearly from `other`
-function H.pick(topic, other)
-  local list, gap = H.pool(topic), H.TOPICS[topic].gap
-  for _ = 1, 200 do
-    local c = list[math.random(1, #list)]
-    if not other or (c ~= other and abs(c.value - other.value) > gap * max(c.value, other.value) and not (c.title == other.title and c.sub == other.sub)) then return c end
+-- a card of the topic that differs clearly from `other` and is not `gone`; nil if there is none
+function H.pick(topic, other, gone)
+  local gap, fit = H.TOPICS[topic].gap, {}
+  for _, c in ipairs(H.pool(topic)) do
+    if c ~= gone and (not other or (c ~= other and abs(c.value - other.value) > gap * max(c.value, other.value) and not (c.title == other.title and c.sub == other.sub))) then fit[#fit + 1] = c end
   end
-  return list[1]
+  return #fit > 0 and fit[math.random(1, #fit)] or nil
 end
 function H.new(seed)
   if seed then math.randomseed(seed) end
@@ -84,8 +83,7 @@ function H.newTopic(s)
   local topic
   repeat topic = H.TOPIC_ORDER[math.random(1, #H.TOPIC_ORDER)] until topic ~= s.topic or #H.TOPIC_ORDER == 1
   s.topic, s.inTopic = topic, 0
-  s.left = H.pick(topic)
-  s.right = H.pick(topic, s.left)
+  repeat s.left = H.pick(topic); s.right = H.pick(topic, s.left) until s.right
 end
 -- 'higher' or 'lower'; returns right or wrong
 function H.guess(s, dir)
@@ -96,11 +94,12 @@ function H.guess(s, dir)
   if ok then s.streak = s.streak + 1; s.inTopic = s.inTopic + 1 else s.over = true end
   return ok
 end
--- after a right guess: the right card moves left, a new one comes in (or a new topic)
+-- after a right guess: the right card moves left, a new one comes in (or a new topic). Not the one that just left: its
+-- number was on the screen a moment ago
 function H.advance(s)
   if s.over then return end
-  if s.inTopic >= H.PER_TOPIC then H.newTopic(s)
-  else s.left = s.right; s.right = H.pick(s.topic, s.left) end
+  local new = s.inTopic < H.PER_TOPIC and H.pick(s.topic, s.right, s.left)
+  if new then s.left, s.right = s.right, new else H.newTopic(s) end
   s.last = nil
 end
 

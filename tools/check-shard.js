@@ -2,6 +2,9 @@
 // the mouse), with a simple bot: best poker hand it can see, discards the rest, buys what it can afford.
 // Fails on any Lua error, on a number printed the Lua 5.3 way ("3.0", which the game would never show) and on broken
 // rules (cards that vanish, gold below zero). Prints how far the bot gets, as a rough balance check.
+// First the things a player decides: cards score in the order they were clicked (numbers on the cards; Nightfall works
+// with Corruption first and in no other order), a talent moves left and right and the order counts, "New run" with the
+// cash-out open or in the middle of a hand starts clean, a win counts once.
 //   node tools/check-shard.js [runs=40]
 const { boot } = require('./host.js');
 const RUNS = +process.argv[2] || 40;
@@ -101,6 +104,180 @@ function BOT.check()
   end
   return 'ok'
 end
+-- ---- what the player decides ----
+local function want(ok, what) if not ok then error(what, 2) end end
+local function blindWith(talents, cards)
+  local g = BOT.game()
+  g:newRun(); g.run.talents = talents
+  CLICK(g.selectPanel.cols[1].go); g.seq:finish()
+  local h = g.run.blind.hand
+  for i, c in ipairs(cards) do h[i].suit, h[i].rank = c[1], c[2] end
+  for i = #cards + 1, #h do h[i].suit, h[i].rank = R.INCIN, i % 2 + 2 end
+  g:refresh(true)
+  local ids = {}
+  for i = 1, #cards do ids[i] = h[i].id end
+  return g, ids
+end
+local realPlay, lastReport = R.play, nil
+function R.play(run, ids) local a, b = realPlay(run, ids); lastReport = a; return a, b end
+function T_ORDER()
+  for _, by in ipairs({ 'rank', 'suit' }) do
+    local g, ids = blindWith({}, { { R.SB, 9 }, { R.CORR, 9 }, { R.IMMO, 13 } })
+    CLICK(by == 'rank' and g.sortRank or g.sortSuit)
+    -- Corruption, King, Shadow Bolt; the King out and in again: he is the last now
+    for _, i in ipairs({ 2, 3, 1, 3, 3 }) do CLICK(g.cards[ids[i]]) end
+    local shown = {}
+    for i = 1, 3 do local fr = g.cards[ids[i]]; shown[i] = fr.order and fr.order:IsShown() and fr.orderText:GetText() or '-' end
+    want(table.concat(shown, ' ') == '2 1 3', 'numbers on the clicked cards (sort ' .. by .. '): ' .. table.concat(shown, ' ') .. ' instead of 2 1 3')
+    CLICK(g.play)
+    local got = {}
+    for _, st in ipairs(lastReport.steps) do if st.kind == 'card' then got[#got + 1] = st.card == ids[2] and 'corruption' or st.card == ids[1] and 'bolt' or '?' end end
+    want(table.concat(got, ' ') == 'corruption bolt', 'cards scored (sort ' .. by .. '): ' .. table.concat(got, ' '))
+    want(not g.cards[ids[1]].order:IsShown(), 'the number stays on a played card')
+    g.seq:finish()
+  end
+  local again = {}
+  for first = 1, 2 do
+    again[first] = 0
+    for _ = 1, 200 do
+      local g, ids = blindWith({ 'nightfall' }, { { R.SB, 9 }, { R.CORR, 9 } })
+      local rep = R.play(g.run, first == 1 and ids or { ids[2], ids[1] })
+      for _, st in ipairs(rep.steps) do if st.again then again[first] = again[first] + 1 end end
+    end
+  end
+  want(again[1] == 0 and again[2] > 25 and again[2] < 80, 'Nightfall in 200 pairs: ' .. again[1] .. ' with the Shadow Bolt first, ' .. again[2] .. ' with Corruption first (about 50)')
+  return 'ok'
+end
+function T_TALENTS()
+  local mult = {}
+  for move = 0, 1 do
+    local g, ids = blindWith({ 'malevolence', 'demonicSacrifice', 'intensity' }, { { R.SB, 9 }, { R.CORR, 9 } })
+    if move == 1 then
+      CLICK(g.talentSlots[1]); want(not g.slotLeft:IsShown() and g.slotRight:IsShown(), 'the first talent can only go right')
+      CLICK(g.talentSlots[3]); want(g.slotLeft:IsShown() and not g.slotRight:IsShown(), 'the last talent can only go left')
+      CLICK(g.slotLeft)
+      want(table.concat(g.run.talents, ' ') == 'malevolence intensity demonicSacrifice', 'moved left: ' .. table.concat(g.run.talents, ' '))
+      want(g.picked.i == 2 and g.slotLeft:IsShown() and g.slotRight:IsShown(), 'the moved talent stays picked')
+      CLICK(g.slotRight); CLICK(g.slotLeft)
+      want(table.concat(g.run.talents, ' ') == 'malevolence intensity demonicSacrifice', 'right and left again: ' .. table.concat(g.run.talents, ' '))
+    end
+    CLICK(g.cards[ids[1]]); CLICK(g.cards[ids[2]]); CLICK(g.play)
+    mult[move] = lastReport.mult
+    g.seq:finish()
+  end
+  want(mult[0] == 12 and mult[1] == 20, 'a pair with x2 and +8: x' .. mult[0] .. ', after the move x' .. mult[1] .. ' instead of 12 and 20')
+  return 'ok'
+end
+local function winBlind(ante, blind)
+  local g = BOT.game()
+  g:newRun(); g.run.ante, g.run.blindIndex = ante, blind; g:refresh(true)
+  CLICK(g.selectPanel.cols[blind].go); g.seq:finish()
+  g.run.blind.score = g.run.blind.info.health - 1
+  CLICK(g.cards[g.run.blind.hand[1].id]); if R.debuffed(g.run.blind, g.run.blind.hand[1]) or g.run.blind.boss then g.run.blind.info.health = 1 end
+  CLICK(g.play); g.seq:finish()
+  want(g.cashPanel:IsShown(), 'no cash-out after ante ' .. ante)
+  return g
+end
+local function clean(g, what)
+  want(not g.cashPanel:IsShown(), what .. ': the cash-out is still open')
+  want(g.side.gold.num:GetText() == '4g', what .. ': the side shows ' .. g.side.gold.num:GetText() .. ' instead of 4g')
+  CLICK(g.selectPanel.cols[1].go); g.seq:finish()
+  local n = 0
+  for _ in pairs(g.cards) do n = n + 1 end
+  want(n == #g.run.blind.hand, what .. ': ' .. n .. ' cards on the screen, ' .. #g.run.blind.hand .. ' in the hand')
+end
+function T_NEWRUN()
+  local g = BOT.game()
+  winBlind(2, 1)
+  g.db.best = { ante = 1, damage = 1 }
+  CLICK(g.side.newRun); CLICK(g.confirmPanel.yes)
+  clean(g, 'New run with the cash-out open')
+  want(g.db.best.ante == 2 and g.db.best.damage > 1, 'the best of the abandoned run is lost')
+  -- in the middle of a hand
+  CLICK(g.cards[g.run.blind.hand[1].id]); CLICK(g.play); g:newRun()
+  clean(g, 'New run in the middle of a hand')
+  -- a win: once, collected or not
+  g.db.wins = nil
+  winBlind(8, 3); CLICK(g.side.newRun); want(g.db.wins == 1, 'a win not collected counts ' .. tostring(g.db.wins) .. ' times')
+  clean(g, 'New run after a win')
+  winBlind(8, 3); CLICK(g.cashPanel.go); CLICK(g.overPanel.again); want(g.db.wins == 2, 'the second win makes it ' .. tostring(g.db.wins))
+  -- the line on its tile has room for about 20 letters
+  g.db.best.ante, g.db.wins = 12, 100
+  local line = A.games.shard.bestLine()
+  want(#line <= 18, 'the tile says ' .. line)
+  g.db.best, g.db.wins = nil, nil
+  return 'ok'
+end
+function T_TEXTS()
+  local g = winBlind(8, 1); CLICK(g.cashPanel.go)
+  local note = g.shopPanel.note:GetText()
+  g.run.gold = 0; g:refresh(); g:buy('talent', 1)
+  want(g.shopPanel.note:GetText():find('Not enough gold'), 'no word about the gold: ' .. g.shopPanel.note:GetText())
+  R.newShop(g.run); g:refresh()
+  want(g.shopPanel.note:GetText() == note, 'the next shop says ' .. g.shopPanel.note:GetText())
+  want(g.side.ante.num:GetText() == '8 / 8', 'ante 8: ' .. g.side.ante.num:GetText())
+  g.run.ante = 9; g:refresh()
+  want(g.side.ante.num:GetText() == '9', 'ante 9: ' .. g.side.ante.num:GetText())
+  g.db.best, g.db.wins = nil, nil
+  return 'ok'
+end
+function T_BANK()
+  local g = BOT.game()
+  -- a hand counts as soon as it is played
+  g:newRun(); g.db.best, g.db.wins = nil, nil      -- (newRun still counts the run before it)
+  CLICK(g.selectPanel.cols[1].go); g.seq:finish()
+  g.run.blind.info.health = 1e6
+  CLICK(g.cards[g.run.blind.hand[1].id]); CLICK(g.play)
+  want(g.db.best and g.db.best.damage == g.run.stats.best and g.db.best.damage > 0, 'the best hand is not kept when it is played')
+  g.seq:finish()
+  -- the win over Ragnaros too, before the cash-out, and only once
+  g:newRun(); g.run.ante, g.run.blindIndex = 8, 3; g:refresh(true)
+  CLICK(g.selectPanel.cols[3].go); g.seq:finish(); g.run.blind.info.health = 0
+  CLICK(g.cards[g.run.blind.hand[1].id]); CLICK(g.play)
+  want(g.db.wins == 1, 'wins when the last hand is played: ' .. tostring(g.db.wins))
+  g.seq:finish(); CLICK(g.cashPanel.go); want(g.db.wins == 1, 'wins after Collect: ' .. tostring(g.db.wins))
+  -- the line under a picked talent
+  g:newRun(); g.run.talents = { 'ruin' }; g:refresh(true)
+  local p = g.talentSlots[1].pick
+  want(p:GetAlpha() == 0, 'the line under a talent that is not picked')
+  CLICK(g.talentSlots[1])
+  want(p:GetAlpha() == 1 and not p.__clear, 'no line under the picked talent')
+  g.db.best, g.db.wins = nil, nil
+  return 'ok'
+end
+function T_CARDS()
+  local g = BOT.game()
+  for _, how in ipairs({ 'play', 'discard' }) do
+    g:newRun()
+    while #g.run.deck > 6 do table.remove(g.run.deck) end
+    CLICK(g.selectPanel.cols[1].go); g.seq:finish(); g.run.blind.info.health = 1e6
+    for _ = 1, 2 do
+      want(g.run.phase == 'blind', 'over with cards left')
+      g:refresh(true)
+      local ids = {}
+      for i, c in ipairs(g.run.blind.hand) do if i <= 5 then ids[#ids + 1] = c.id end end
+      for _, id in ipairs(ids) do CLICK(g.cards[id]) end
+      CLICK(g[how]); g.seq:finish()
+    end
+    want(g.run.phase == 'over' and g.overPanel:IsShown(), 'no cards left after a ' .. how .. ': ' .. g.run.phase)
+    want(g.overPanel.body:GetText():find('out of cards'), 'the end does not say why')
+  end
+  -- far beyond what a whole number holds on the web page
+  local run = R.newRun(5)
+  for _, a in ipairs({ 9, 15, 20, 21, 22, 30 }) do
+    run.ante = a
+    for i = 1, 3 do local h = R.blindInfo(run, i).health; want(h >= R.anteBase(a) and h > 0, 'ante ' .. a .. ': health ' .. h) end
+  end
+  run.ante = 21; run.levels.flushFive = 400; run.levels.flush = 400
+  R.startBlind(run); local b = run.blind; b.boss = nil
+  local ids = {}
+  for i = 1, 5 do local c = b.hand[i]; c.suit, c.rank, c.enh = R.IMMO, 14, 'supreme'; ids[i] = c.id end
+  run.talents = { 'conflagrate', 'baneOfHavoc' }
+  b.score = 2000000000
+  local rep = R.play(run, ids)
+  want(rep.damage > 2 ^ 31 and rep.damage == math.floor(rep.damage) and b.score == 2000000000 + rep.damage, 'a giant hand deals ' .. rep.damage .. ', score ' .. b.score)
+  return 'ok'
+end
 function BOT_STEP() return BOT.step() end
 function BOT_CHECK() return BOT.check() end
 function BOT_INFO() local run = BOT.game().run; return run.phase .. ' ' .. run.ante .. ' ' .. run.blindIndex .. ' ' .. #run.talents .. ' ' .. run.stats.best end
@@ -109,6 +286,22 @@ function BOT_INFO() local run = BOT.game().run; return run.phase .. ' ' .. run.a
 const host = boot({ quiet: false });
 host.run(DRIVER, '=driver');
 host.run('__ADDON_NS.open("shard")');
+for (const t of ['T_ORDER', 'T_TALENTS', 'T_NEWRUN', 'T_TEXTS', 'T_BANK', 'T_CARDS']) if (String(host.call(t)) !== 'ok' || host.errors.length) { console.log('FAIL: ' + t + '\n' + host.errors.join('\n')); process.exit(1); }
+console.log('order of cards and talents, new run: ok');
+// the help of every puzzle and card game ends above its "Got it" button
+for (const k of ['shard', 'gems', 'pairs', 'sweeper', 'merge', 'push', 'pegs', 'connections', 'warlockle', 'iconle', 'crack']) {
+  host.run('__ADDON_NS.open("' + k + '"); __ADDON_NS.toggleHelp()'); host.advance(0.3); host.layout();
+  const fonts = [...host.nodes.values()].filter(n => n.kind === 'font' && n.vis && n.rect && n.text);
+  const ok = fonts.find(n => n.text === 'Got it'), body = fonts.filter(n => n.text.startsWith('|cffffd040')).sort((a, b) => b.text.length - a.text.length)[0];
+  if (!ok || !body || body.rect.b < ok.rect.b + ok.rect.h) { console.log('FAIL: the help of ' + k + ' runs into its button'); process.exit(1); }
+  host.run('__ADDON_NS.toggleHelp()');
+}
+host.run('__ADDON_NS.open("shard")');
+// public files name no other games: these are spelled backwards
+for (const f of ['ShardRules', 'ShardUI']) for (const w of ['ortalab', 'elggep', 'sirtet', 'eldrow']) {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'WarlockArcade', 'Games', f + '.lua'), 'utf8').toLowerCase();
+  if (src.includes([...w].reverse().join(''))) { console.log('FAIL: ' + f + '.lua names another game'); process.exit(1); }
+}
 const results = [], badText = new Set();
 function textCheck() {
   for (const n of host.nodes.values()) {

@@ -89,6 +89,7 @@ end
 -- aim at a point on the board (angles point down: launcher at the top)
 function P.aimAt(s, x, y)
   local a = math.atan2 and math.atan2(y - (P.H - 28), x - P.W / 2) or math.atan(y - (P.H - 28), x - P.W / 2)
+  if a > 1.5708 then a = -3.05 end     -- above the launcher and left of it: as far left as it goes (right of it: right)
   s.aim = max(-3.05, min(-0.09, a))
 end
 local function light(s, p)
@@ -216,12 +217,14 @@ function G:build()
   self.multT = line(-212, 'Multiplier', 20, C.mult)
   self.bestT = line(-262, 'Best', 16, C.dim)
   local legend = K.text(side, 11, C.dim, 'LEFT'); legend:SetPoint('TOPLEFT', 12, -320); legend:SetPoint('TOPRIGHT', -10, -320); legend:SetWordWrap(true); legend:SetSpacing(3)
-  legend:SetText('|cff8c59f2Purple|r peg: ' .. K.num(P.VALUE.purple) .. ' (a Corruption tick)|n|cffff8c1fOrange|r soul shard: ' .. K.num(P.VALUE.orange) .. ' (a Shadow Bolt)|n|cff59e64dGreen|r Rain of Fire: ' .. K.num(P.VALUE.green) .. ', lights the pegs around it|n|nAim with the mouse, click to shoot. Or Left / Right and Space.')
+  legend:SetText('|cff8c59f2Purple|r peg: ' .. K.num(P.VALUE.purple) .. ' (a Corruption tick)|n|cffff8c1fOrange|r (dot), soul shard: ' .. K.num(P.VALUE.orange) .. ' (a Shadow Bolt)|n|cff59e64dGreen|r (ring), Rain of Fire: ' .. K.num(P.VALUE.green) .. ', lights the pegs around it|n|nAim with the mouse, click to shoot (on a touch screen: drag to aim, let go to shoot). Or Left / Right and Space.')
   -- the board
   local board = K.box(f, P.W, P.H, { 0.06, 0.045, 0.08 }, C.line, 2)
   board:SetPoint('TOPLEFT', 232, -12)
   board:EnableMouse(true)
-  board:SetScript('OnMouseDown', function() self:shoot() end)
+  -- the bolt leaves when the button or finger comes up, at the point it is over then: a finger can aim first
+  board:SetScript('OnMouseDown', function() if self.s and not self.overlay:IsShown() then self.held = true; self:aimAtCursor() end end)
+  board:SetScript('OnMouseUp', function() self:letGo() end)
   self.board = board
   local layer = CreateFrame('Frame', nil, board)
   layer:SetAllPoints()
@@ -239,7 +242,7 @@ function G:build()
   self.ball = layer:CreateTexture(nil, 'OVERLAY', nil, 1); self.ball:SetTexture(K.MEDIA .. 'circle'); self.ball:SetSize(P.BALL_R * 2, P.BALL_R * 2); self.ball:SetVertexColor(0.85, 0.6, 1, 1)
   self.bucket = layer:CreateTexture(nil, 'ARTWORK'); self.bucket:SetColorTexture(0.4, 0.3, 0.55, 1); self.bucket:SetSize(P.BUCKET_W, 10)
   self.bucket:SetPoint('CENTER', board, 'BOTTOMLEFT', P.W / 2, P.BUCKET_Y)
-  self.bucketL = K.text(layer, 10, C.dim, 'CENTER'); self.bucketL:SetPoint('BOTTOM', self.bucket, 'TOP', 0, 2); self.bucketL:SetText('free bolt')
+  self.bucketL = K.text(layer, 11, C.dim, 'CENTER'); self.bucketL:SetPoint('BOTTOM', self.bucket, 'TOP', 0, 2); self.bucketL:SetText('free bolt')
   self.pop = K.popups(layer)
   local o = K.box(f, 460, 270, { 0.07, 0.05, 0.1, 0.97 }, C.gold, 2)
   o:SetPoint('CENTER', board, 'CENTER')
@@ -257,6 +260,9 @@ function G:pegTexture(i)
   if not t then
     t = self.layer:CreateTexture(nil, 'ARTWORK', nil, 1); t:SetTexture(K.MEDIA .. 'circle'); t:SetSize(P.PEG_R * 2, P.PEG_R * 2)
     t.glow = self.layer:CreateTexture(nil, 'ARTWORK', nil, 0); t.glow:SetTexture(K.MEDIA .. 'glow'); t.glow:SetSize(40, 40); t.glow:SetBlendMode('ADD')
+    -- the kind is not told by the colour alone: a light dot in the orange ones, a ring round the green ones
+    t.dot = self.layer:CreateTexture(nil, 'ARTWORK', nil, 2); t.dot:SetTexture(K.MEDIA .. 'circle'); t.dot:SetSize(7, 7); t.dot:SetVertexColor(1, 0.95, 0.8, 1); t.dot:SetPoint('CENTER', t, 'CENTER')
+    t.ring = self.layer:CreateTexture(nil, 'ARTWORK', nil, 2); t.ring:SetTexture(K.MEDIA .. 'ring'); t.ring:SetSize(28, 28); t.ring:SetVertexColor(0.6, 1, 0.5, 1); t.ring:SetPoint('CENTER', t, 'CENTER')
     self.pegTex[i] = t
   end
   return t
@@ -266,6 +272,7 @@ function G:drawPegs()
   local s = self.s
   for i, p in ipairs(s.pegs) do
     local t = self:pegTexture(i)
+    t.dot:SetShown(not p.gone and p.kind == 'orange'); t.ring:SetShown(not p.gone and p.kind == 'green')
     if p.gone then t:Hide(); t.glow:Hide()
     else
       local c = COLOR[p.kind]
@@ -275,7 +282,7 @@ function G:drawPegs()
       t.glow:ClearAllPoints(); t.glow:SetPoint('CENTER', t, 'CENTER'); t.glow:SetVertexColor(c[1], c[2], c[3], 0.8); t.glow:SetShown(p.lit and true or false)
     end
   end
-  for i = #s.pegs + 1, #self.pegTex do self.pegTex[i]:Hide(); self.pegTex[i].glow:Hide() end
+  for i = #s.pegs + 1, #self.pegTex do local t = self.pegTex[i]; t:Hide(); t.glow:Hide(); t.dot:Hide(); t.ring:Hide() end
 end
 
 function G:refreshSide()
@@ -293,11 +300,12 @@ function G:Show()
   if not self.s then self:showOverlay('start') end
   self:refreshSide()
 end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.held = nil end
+function G:OnPause() self.held = nil end
 
 function G:showOverlay(kind)
   local o, s = self.overlay, self.s
-  self.overlayKind = kind
+  self.overlayKind, self.held = kind, nil
   if kind == 'start' then
     o.title:SetText('Shadow Pegs')
     o.body:SetText('Aim with the mouse and click to shoot a Shadow Bolt. Light up every |cffff8c1forange soul shard|r peg with ' .. P.BALLS .. ' bolts.|n|nThe more shards you clear, the bigger the multiplier. Catch the bolt in the moving bucket to get it back.')
@@ -320,6 +328,7 @@ function G:overlayGo()
   if kind == 'cleared' then P.newLevel(self.s)
   else self.s = P.new(); self.before = self.db.best or 0 end     -- the best damage before this run
   self.pop:clear()
+  self.curX = nil     -- aim at the cursor again, wherever it is
   A.sound('open')
   self:drawPegs()
   self:refreshSide()
@@ -339,15 +348,29 @@ function G:cursorOnBoard()
   return x / sc - l, y / sc - b
 end
 
+-- aims where the cursor is, if it is on the board
+function G:aimAtCursor()
+  if not self.board:IsMouseOver() then return false end
+  local x, y = self:cursorOnBoard()
+  if x and not self.s.ball then P.aimAt(self.s, x, y); self.curX, self.curY = GetCursorPosition() end
+  return x ~= nil
+end
+-- let go: shoots where the cursor is now; let go outside the board, nothing happens
+function G:letGo()
+  if not self.held then return end
+  self.held = nil
+  if self:aimAtCursor() then self:shoot() end
+end
+
 function G:OnUpdate(dt)
   local s = self.s
   self.pop:update(dt)
   if not s then return end
-  if not s.ball and not s.over and not self.overlay:IsShown() and self.board:IsMouseOver() then
-    local x, y = self:cursorOnBoard()
-    if x then P.aimAt(s, x, y) end
+  if not s.ball and not s.over and not self.overlay:IsShown() then
+    -- only a cursor that moved aims: a resting one leaves the aim to the arrow keys
+    local x, y = GetCursorPosition()
+    if not self.curX or abs(x - self.curX) + abs(y - self.curY) > 0.5 then self:aimAtCursor() end
   end
-  if self.keyAim then s.aim = max(-3.05, min(-0.09, s.aim + self.keyAim * dt * 1.4)) end
   P.update(s, dt)
   local changed = false
   for _, e in ipairs(s.events) do
@@ -397,9 +420,9 @@ A.RegisterGame({
   tagline = 'Bounce a Shadow Bolt through the soul shard pegs.',
   bestLine = function() local b = A.db('pegs').best; return b and ('Best: ' .. K.num(b) .. ' damage') or 'Play' end,
   help = {
-    '|cffffd040Clear every orange soul shard peg with ' .. P.BALLS .. ' Shadow Bolts.|r Aim with the mouse, click to shoot (or Left / Right and Space).',
+    '|cffffd040Clear every orange soul shard peg with ' .. P.BALLS .. ' Shadow Bolts.|r Aim with the mouse, click to shoot (or Left / Right and Space). On a touch screen: hold and drag to aim, let go to shoot.',
     ' ',
-    'Every peg the bolt touches lights up and deals damage - the standard character\'s numbers from the Forever Warlock Sim: purple ' .. K.num(P.VALUE.purple) .. ' (a Corruption tick), orange ' .. K.num(P.VALUE.orange) .. ' (a Shadow Bolt), green ' .. K.num(P.VALUE.green) .. ' (an Immolate hit). Lit pegs vanish when the bolt is gone.',
+    'Every peg the bolt touches lights up and deals damage - the standard character\'s numbers from the Forever Warlock Sim: purple ' .. K.num(P.VALUE.purple) .. ' (a Corruption tick), orange with a dot ' .. K.num(P.VALUE.orange) .. ' (a Shadow Bolt), green with a ring ' .. K.num(P.VALUE.green) .. ' (an Immolate hit). Lit pegs vanish when the bolt is gone.',
     ' ',
     'Green pegs are Rain of Fire: they light every peg around them. The multiplier grows as the shards fall: x2 from ' .. P.MULT_AT[1] .. ', x3 from ' .. P.MULT_AT[2] .. ', x5 from ' .. P.MULT_AT[3] .. '.',
     ' ',

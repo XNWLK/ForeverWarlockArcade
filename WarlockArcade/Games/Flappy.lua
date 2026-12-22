@@ -76,7 +76,7 @@ end
 local G = {}
 G.__index = G
 local BX, BY = 22, -14
-local GRACE = 0.6      -- seconds after the crash in which the flap keys do nothing, so that the last flap does not wipe the result
+local GRACE = 0.6      -- seconds after the crash in which Space does nothing, so that the last flap does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -197,6 +197,7 @@ function G:play(quiet)
   for p in pairs(self.views) do self:drop(p) end
   self.s = F.new(math.random(1, 2000000000))
   self.deadT = nil
+  self.bestBefore = self.db.best or 0   -- "New best!" at the end is against this: the best is saved as the flight goes
   self.pop:clear()
   self.idle:SetText('Click, tap or press Space to flap')
   self.idle2:SetText('Best: ' .. (self.db.best or 0))
@@ -238,6 +239,9 @@ function G:OnUpdate(dt)
   if s.done then return end
   F.update(s, dt)
   local changed = false
+  -- kept right away: a flight left in the middle (or a reload) counts too
+  if s.score > (self.db.best or 0) then self.db.best = s.score end
+  if s.shards > (self.db.bestShards or 0) then self.db.bestShards = s.shards end
   for _, e in ipairs(s.events) do
     if e.kind == 'pass' then A.sound('tick'); changed = true
     elseif e.kind == 'shard' then self.pop:show('+1 soul shard', F.X + 40, e.y + 20, C.shadow, 14, 0.8); A.sound('coin'); changed = true
@@ -245,11 +249,9 @@ function G:OnUpdate(dt)
     elseif e.kind == 'crash' or e.kind == 'lava' then
       A.sound('crit')
       self.deadT = GRACE
-      local isNew = s.score > (self.db.best or 0)
-      self.db.best = max(self.db.best or 0, s.score)
-      self.db.bestShards = max(self.db.bestShards or 0, s.shards)
+      local isNew = s.score > (self.bestBefore or 0)
       self.idle:SetText((e.kind == 'lava' and 'Into the lava! ' or 'Crashed! ') .. s.score .. (s.score == 1 and ' pillar' or ' pillars'))
-      self.idle2:SetText(isNew and 'New best!' or ('Best: ' .. self.db.best))
+      self.idle2:SetText(isNew and 'New best!' or ('Best: ' .. (self.db.best or 0)))
       changed = true
     end
   end
@@ -269,18 +271,20 @@ function G:OnUpdate(dt)
 end
 
 function G:OnKey(key)
-  if key == 'SPACE' or key == 'UP' or key == 'W' then
-    if not self.s.done then self:flap() elseif not self.deadT then self:play() end
-    return true
+  if self:IsLive() then
+    if key == 'SPACE' or key == 'UP' or key == 'W' then self:flap(); return true end
+    return false
   end
-  if key == 'ENTER' and self.s.done then self:play(); return true end
-  return false
+  -- no flight on: only Enter and Space start one, every other key is the player's own (walking, spells)
+  if key ~= 'ENTER' and key ~= 'SPACE' then return false end
+  if not self.s.done then self:flap() elseif key == 'ENTER' or not self.deadT then self:play() end
+  return true
 end
 
 A.RegisterGame({
   key = 'flappy', name = 'Flappy Imp', order = 15, ready = true, kind = 'action', icon = A.PETS.imp.spell,
   tagline = 'Flap the Imp through the lava pillars of Molten Core.',
-  bestLine = function() local b = A.db('flappy').best; return b and b > 0 and ('Best: ' .. b .. ' pillars') or 'Play' end,
+  bestLine = function() local b = A.db('flappy').best; return b and b > 0 and ('Best: ' .. b .. (b == 1 and ' pillar' or ' pillars')) or 'Play' end,
   help = {
     '|cffffd040Keep the Imp flying.|r Click or tap the cavern, or press Space, to flap.',
     ' ',

@@ -72,7 +72,7 @@ function G:build()
   -- the eight rows: four slots and the marks
   self.rows = {}
   for r = 1, X.TRIES do
-    local row = K.box(f, 330, RH - 6, C.panel, C.line, 1)
+    local row = K.box(f, 344, RH - 6, C.panel, C.line, 1)
     row:SetPoint('TOPLEFT', RX, RY - (r - 1) * RH)
     row.n = K.text(row, 11, C.faint, 'LEFT', K.FONT_NUM); row.n:SetPoint('LEFT', 10, 0); row.n:SetText(tostring(r))
     row.slots, row.marks = {}, {}
@@ -87,6 +87,8 @@ function G:build()
       m:SetPoint('LEFT', 30 + X.LEN * SLOT + 14 + ((i - 1) % 2) * 18, (i <= 2) and 8 or -8)
       row.marks[i] = m
     end
+    -- the marks in words too: gold and silver look alike to some eyes
+    row.count = K.text(row, 11, C.text, 'LEFT'); row.count:SetPoint('LEFT', 30 + X.LEN * SLOT + 54, 0)
     self.rows[r] = row
   end
   -- the six spells to pick from
@@ -140,7 +142,8 @@ function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:OnUpdate() A.WarlockleRules.follow(self) end
 
 function G:add(i)
-  if self.s.done or #self.cur >= X.LEN then return end
+  if self.s.done then return end
+  if #self.cur >= X.LEN then self.msg:SetText('Four picked - press Guess or Back'); A.sound('error'); return end
   self.cur[#self.cur + 1] = i
   A.sound('place')
   self:refresh()
@@ -186,6 +189,7 @@ function G:refresh()
       slot.icon:SetShown(v ~= nil)
       if v then slot.icon:SetTexture(K.spellTexture(A.SPELLS[X.SPELLS[v]].id)) end
     end
+    row.count:SetText(t and (K.paint(C.gold, t.gold .. ' gold') .. '|n' .. t.silver .. ' silver') or '')
     for i, m in ipairs(row.marks) do
       if t and i <= t.gold then m:SetVertexColor(1, 0.8, 0.25, 1)
       elseif t and i <= t.gold + t.silver then m:SetVertexColor(0.85, 0.85, 0.92, 1)
@@ -200,12 +204,13 @@ function G:refresh()
   self.goBtn:SetEnabled(not s.done and #self.cur == X.LEN)
   self.backBtn:SetEnabled(not s.done and #self.cur > 0)
   if s.done then self.msg:SetText(s.won and ('Cracked in ' .. #s.tries .. '!') or 'Out of tries - the opener was:')
-  else self.msg:SetText((X.TRIES - #s.tries) .. ' tries left') end
+  else self.msg:SetText((X.TRIES - #s.tries) .. (X.TRIES - #s.tries == 1 and ' try left' or ' tries left')) end
   local db = self.db
   self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', cracked ' .. (db.won or 0) .. ', streak ' .. A.WarlockleRules.streak(db.streak, db.lastDay) .. (db.best and (', best ' .. db.best .. ' tries') or '')) or 'Practice openers do not count for the streak')
 end
 
 function G:OnKey(key)
+  if self.s.done then return false end     -- cracked or lost: the keys are the player's again
   local i = tonumber(key)
   if i and X.SPELLS[i] and key == tostring(i) then self:add(i); return true end
   if key == 'BACKSPACE' then self:back(); return true end

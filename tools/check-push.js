@@ -1,7 +1,7 @@
 // Pentagram Push: solves every ritual again (breadth-first over you + the shards), checks the stored three-star mark is
 // the fewest moves, then plays that solution through the game's own keys (it must finish with three stars). Also: a
 // wall stops you, two shards in a row cannot be pushed, Undo takes back steps and pushes, a ritual opened again starts
-// from the beginning.
+// from the beginning; Undo right after that brings the moves of the abandoned try back, not those of a finished one.
 //   node tools/check-push.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -15,6 +15,44 @@ function PPLAY(n, keys)
   for k in keys:gmatch('%a+') do g:OnKey(k) end
   local s = g.s
   return string.format('%s %d %d', tostring(s.done), s.moves, (A.db('push').stars or {})[n] or 0)
+end
+function PBACK()
+  local g = A.games.push.obj
+  local function look() return string.format('%d:%d/%d %s', g.s.level, g.s.moves, g.s.pushes, g.undoBtn.label:GetText()) end
+  local out = {}
+  A.open('push'); g.s = nil; g.kept = {}
+  g:open(1); g:OnKey('RIGHT'); g:OnKey('LEFT'); g:OnKey('LEFT'); out[#out + 1] = look()
+  local s = g.s
+  g:OnKey('R'); out[#out + 1] = look()
+  g:OnKey('R'); g.undoBtn:Click(); out[#out + 1] = look(); if g.s ~= s then out[#out + 1] = 'another try' end
+  g.undoBtn:Click(); out[#out + 1] = look()
+  g.levelBtns[2]:Click(); out[#out + 1] = look()
+  g.levelBtns[1]:Click(); g:OnKey('U'); out[#out + 1] = look()
+  -- only right after it: once a step was made, Undo stops at the start of this try
+  g:OnKey('R'); g:OnKey('RIGHT'); g:OnKey('U'); g:OnKey('U'); g:OnKey('U'); out[#out + 1] = look()
+  g:OnKey('R'); g:OnKey('U'); out[#out + 1] = look()
+  g.s.done = true; g.s.moves = 5; g:finish(); g:OnKey('R'); out[#out + 1] = look() .. (g.undoBtn:IsEnabled() and ' on' or ' off')
+  return table.concat(out, ', ')
+end
+function PBLOCKED()
+  local g = A.games.push.obj
+  g.kept = {}; g:open(4)
+  local s = g.s
+  local rest = g.sub:GetText()
+  s.px, s.py = 2, 2; s.boxes = { [203] = true, [204] = true }
+  g:step('RIGHT'); local two = g.sub:GetText()
+  s.boxes = { [203] = true }; s.wall[204] = true; g:step('RIGHT'); local wall = g.sub:GetText()
+  s.wall[204] = nil; g:step('RIGHT')
+  return (two:find('only one shard') and wall:find('a wall') and g.sub:GetText() == rest and s.pushes == 1) and 'ok' or two .. ' / ' .. wall .. ' / ' .. g.sub:GetText()
+end
+-- undo while the Warlock still slides: he is drawn where he stands
+function PSLIDE()
+  local g = A.games.push.obj
+  g.kept = {}; g:open(1); g:OnKey('RIGHT'); A.Kit.tick(0.02); g:OnKey('LEFT'); A.Kit.tick(0.02); g:undo()
+  for _ = 1, 10 do A.Kit.tick(0.05) end
+  local x, y = g:pos(g.s.px, g.s.py)
+  local _, _, _, px, py = g.me:GetPoint(1)
+  return math.abs(px - x) < 1 and math.abs(py - y) < 1 and 'ok' or string.format('at %.0f %.0f instead of %.0f %.0f', px, py, x, y)
 end
 function PRULES()
   local out = {}
@@ -84,6 +122,13 @@ String(host.call('PLEVELS')).split('|').forEach((x, i) => {
 const rules = String(host.call('PRULES'));
 console.log('rules: ' + rules);
 if (/BAD/.test(rules)) fail += rules + '\n';
+const blocked = String(host.call('PBLOCKED'));
+if (blocked !== 'ok') fail += 'a blocked push says: ' + blocked + '\n';
+const slide = String(host.call('PSLIDE'));
+if (slide !== 'ok') fail += 'undo during a step draws the player ' + slide + '\n';
+const back = String(host.call('PBACK'));
+console.log('started again and undone: ' + back);
+if (back !== '1:3/1 Undo, 1:0/0 Undo restart, 1:3/1 Undo, 1:2/1 Undo, 2:0/0 Undo, 1:2/1 Undo, 1:0/0 Undo, 1:2/1 Undo, 1:0/0 Undo off') fail += 'restart and undo: ' + back + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

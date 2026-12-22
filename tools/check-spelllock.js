@@ -1,7 +1,7 @@
 // Spell Lock!: a bot that always stops the most dangerous cast (late in it, when Spell Lock is ready) survives the fight;
 // a player who does nothing goes down; locking with Spell Lock on cooldown does nothing; a lock late in a cast is worth
 // more than an early one; casts that get through hit for the spell's real damage. Through the game's key handler.
-// Also: IsLive.
+// Also: IsLive; Stop; "New best!" after a lost fight too; the help says that a DoT counts half.
 //   node tools/check-spelllock.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -74,6 +74,49 @@ function LIVE()
   return g:IsLive() and 'live when over' or 'ok'
 end
 `, '=live');
+host.run(`
+local A = __ADDON_NS
+local L = A.SpellLockRules
+function STOP()
+  local g = A.games.spelllock.obj
+  if not g.Stop then return 'no Stop' end
+  g.db.best = 10
+  g:play()
+  for i = 1, 100 do g:OnUpdate(0.05) end
+  g.s.score = 99999
+  g:Stop()
+  if g:IsLive() then return 'still live' end
+  if g.db.best ~= 10 then return 'the stopped fight was recorded' end
+  g:OnUpdate(0.05); g:OnKey('1'); g:Stop()
+  if g.msg:GetText() ~= '' or not g.start:IsShown() or g.start.label:GetText() ~= 'Start' then return 'not the start screen: ' .. tostring(g.msg:GetText()) .. ' / ' .. tostring(g.start.label:GetText()) end
+  g:play()
+  return g:IsLive() and g.s.score == 0 and 'ok' or 'no new fight'
+end
+-- a lost fight: with a best to beat, without beating it
+function LOST(score, best)
+  local g = A.games.spelllock.obj
+  g.db.best = best
+  g:play()
+  g.s.score, g.s.locks, g.s.hp = score, 1, 1
+  g.s.foes[1].key, g.s.foes[1].len, g.s.foes[1].at = 'soulFire', 6, 5.99
+  g:OnUpdate(0.05)
+  return tostring(g.s.done) .. ' ' .. tostring(g.s.won) .. ' ' .. g.db.best .. ' ' .. g.msg:GetText()
+end
+function HALF()
+  local c = A.CAST.corruption
+  if math.abs(L.damage('corruption') - c.tick * c.ticks / 2) > 0.01 then return 'Corruption is not half its ticks' end
+  return table.concat(A.games.spelllock.help, ' '):find('Corruption and Immolate: half of their ticks', 1, true) and 'ok' or 'the help does not say that a DoT counts half'
+end
+`, '=lnew');
+const stop = String(host.call('STOP'));
+console.log('stop: ' + stop);
+if (stop !== 'ok') fail += 'stop: ' + stop + '\n';
+const better = String(host.call('LOST', 500, 400)), worse = String(host.call('LOST', 300, 400));
+console.log('lost with a new best: ' + better + '\nlost without: ' + worse);
+if (!/^true false 500(\.0)? New best! Down after 0 s - 500(\.0)? points, 1 cast stopped$/.test(better)) fail += 'a lost fight with a new best says: ' + better + '\n';
+if (!/^true false 400(\.0)? Down after/.test(worse)) fail += 'a lost fight without a new best says: ' + worse + '\n';
+const half = String(host.call('HALF'));
+if (half !== 'ok') fail += half + '\n';
 const live = String(host.call('LIVE'));
 console.log('live: ' + live);
 if (live !== 'ok') fail += 'live: ' + live + '\n';

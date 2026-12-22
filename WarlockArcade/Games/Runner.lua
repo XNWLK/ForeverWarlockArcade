@@ -1,6 +1,6 @@
 -- Fel Runner: run through Molten Core as far as you can. Jump over fire and Core Hounds (Space, Up, W or a click; a
--- short tap jumps lower), duck under the fire bats (Down or S). Souls float along the way. It gets faster the further
--- you run. Fixed steps, so the same keys always give the same run.
+-- short tap jumps lower; pressed just before landing it still counts), duck under the fire bats (Down or S). Souls float
+-- along the way. It gets faster the further you run. Fixed steps, so the same keys always give the same run.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
@@ -13,6 +13,7 @@ R.X, R.SIZE = 120, 36             -- the runner: place and size (ducking: half a
 R.GRAVITY, R.JUMP, R.CUT = -2700, 920, 0.45
 R.SPEED, R.ACCEL, R.TOP = 330, 7, 720
 R.STEP = 1 / 120
+R.EARLY = 0.1                     -- seconds before landing in which a jump pressed is remembered
 R.KINDS = {
   fire = { w = 46, h = 26, fly = false },
   hound = { w = 54, h = 44, fly = false },
@@ -25,15 +26,31 @@ function R.new(seed)
     next = 500, t = 0, acc = 0, started = false, done = false, events = {} }
 end
 function R.onGround(s) return s.y <= 0.001 end
+-- off the ground; a runner ducking stands up for it (and ducks again on landing if Down is still held)
+local function leap(s)
+  if s.stand then s.duck, s.stand = false, nil end
+  s.vy = R.JUMP
+  s.hold, s.cutAt, s.late = true, nil, nil
+  s.events[#s.events + 1] = { kind = 'jump' }
+end
 function R.jump(s)
   if s.done then return end
   s.started = true
-  s.hold = true
-  if R.onGround(s) and not s.duck then s.vy = R.JUMP; s.events[#s.events + 1] = { kind = 'jump' } end
+  if R.onGround(s) and s.vy <= 0 then leap(s) else s.early, s.tap = s.t, nil end   -- in the air: remembered for a moment
 end
--- letting go early cuts the jump short
-function R.release(s) if s.hold and s.vy > 0 then s.vy = s.vy * R.CUT end; s.hold = false end
-function R.setDuck(s, on) if s.done then return end; s.started = s.started or on; s.duck = on and true or false; s.stand = nil end
+-- letting go early cuts the jump short; of a remembered jump how long the key was down, so that it comes out the same
+function R.release(s)
+  if s.early and not s.tap then s.tap = s.t - s.early; return end
+  if s.hold and s.vy > 0 then if s.late then s.cutAt = s.t + s.late else s.vy = s.vy * R.CUT end end
+  s.hold = false
+end
+function R.setDuck(s, on)
+  if s.done then return end
+  s.started = s.started or on
+  s.duck = on and true or false
+  s.stand = nil
+  if on then s.early = nil end      -- the later wish counts
+end
 -- is the next thing in the way a fire bat, on top of the runner or about to be?
 local function batNext(s)
   for _, th in ipairs(s.things) do
@@ -44,7 +61,7 @@ end
 -- play is interrupted (a pause): the keys count as let go. That must not cost the run: a jump goes on as it was, and a
 -- runner ducking under a bat stands up once it is past
 function R.letGo(s)
-  s.hold = false
+  s.hold, s.early = false, nil      -- (nor does a remembered jump come by itself after the pause)
   if s.duck then if batNext(s) then s.stand = true else s.duck, s.stand = false, nil end end
 end
 function R.box(s)
@@ -67,6 +84,16 @@ local function hit(ax, ay, aw, ah, b) return ax < b.x + b.w and ax + aw > b.x an
 local function step(s, dt)
   s.t = s.t + dt
   if not s.started then return end
+  if s.early then
+    if s.t - s.early > R.EARLY + 1e-6 then s.early = nil
+    elseif R.onGround(s) and s.vy <= 0 then
+      leap(s)
+      -- let go already; or how long the key was down before the jump, which its release then waits for
+      if s.tap then s.cutAt, s.hold = s.t + s.tap, false else s.late = s.t - s.early end
+      s.early = nil
+    end
+  end
+  if s.cutAt and s.t >= s.cutAt then if s.vy > 0 then s.vy = s.vy * R.CUT end; s.cutAt = nil end
   s.speed = min(R.TOP, s.speed + R.ACCEL * dt)
   local v = s.speed * dt
   s.dist = s.dist + v
@@ -101,7 +128,7 @@ function R.score(s) return floor(s.dist / 10) + 50 * s.souls end
 -- ---------------------------------------------------------------------------------------------------------------
 local G = {}
 G.__index = G
-local GRACE = 0.6      -- seconds after the crash in which the jump keys do nothing, so that the last jump does not wipe the result
+local GRACE = 0.6      -- seconds after the crash in which Space does nothing, so that the last jump does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -173,7 +200,7 @@ function G:build()
   note:SetText('Space, Up, W or a click to jump - tap for a small jump, hold for a big one. Down or S to duck under the fire bats. Jump the fire and the Core Hounds. Souls: +50.')
   self.duckBtn = K.button(side, 126, 40, 'Duck', nil, 'normal', 13)
   self.duckBtn:SetPoint('BOTTOMLEFT', 14, 64)
-  self.duckBtn:SetScript('OnMouseDown', function() if self.s then R.setDuck(self.s, true) end end)
+  self.duckBtn:SetScript('OnMouseDown', function() if self:IsLive() then R.setDuck(self.s, true) end end)
   self.duckBtn:SetScript('OnMouseUp', function() if self.s then R.setDuck(self.s, false) end end)
   self.jumpBtn = K.button(side, 126, 40, 'Jump', nil, 'normal', 13)
   self.jumpBtn:SetPoint('BOTTOMRIGHT', -14, 64)
@@ -214,8 +241,10 @@ function G:play(quiet)
   for th in pairs(self.views) do self:drop(th) end
   self.s = R.new(math.random(1, 2000000000))
   self.deadT = nil
+  self.bestBefore = self.db.best or 0   -- "New best!" at the end is against this: the best is saved as the run goes
   self.pop:clear()
-  self.idle:SetText('Space, Up or a click to start running'); self.idle2:SetText('Best: ' .. (self.db.best or 0))
+  self.idle:SetText('Space, Enter or a click to start running'); self.idle2:SetText('Best: ' .. (self.db.best or 0))
+  self.waiting = true
   if not quiet then A.sound('open') end
   self:draw()
   self:refresh()
@@ -223,7 +252,6 @@ end
 function G:jump()
   local s = self.s
   if s.done then return end
-  if not s.started then self.idle:SetText(''); self.idle2:SetText('') end
   R.jump(s)
 end
 function G:Show() self.f:Show(); self:refresh() end
@@ -267,7 +295,11 @@ function G:OnUpdate(dt)
   if s.done then return end
   local before = s.dist
   R.update(s, dt)
+  if self.waiting and s.started then self.waiting = nil; self.idle:SetText(''); self.idle2:SetText('') end   -- however it started
   local v = s.dist - before
+  -- kept right away: a run left in the middle (or a reload) counts too
+  local score = R.score(s)
+  if s.started and score > (self.db.best or 0) then self.db.best = score end
   for _, r in ipairs(self.rocks) do r.x = r.x - v * 0.25; if r.x < -220 then r.x = r.x + 6 * 120 end end
   for _, m in ipairs(self.marks) do m.x = m.x - v; if m.x < -30 then m.x = m.x + 8 * 80 end end
   for _, e in ipairs(s.events) do
@@ -276,11 +308,9 @@ function G:OnUpdate(dt)
     elseif e.kind == 'crash' then
       A.sound('crit')
       self.deadT = GRACE
-      local score = R.score(s)
-      local isNew = score > (self.db.best or 0)
-      if isNew then self.db.best = score end
-      self.idle:SetText((e.what == 'fire' and 'Burned! ' or e.what == 'hound' and 'A Core Hound got you! ' or 'A fire bat got you! ') .. score .. ' points')
-      self.idle2:SetText(isNew and 'New best!' or ('Best: ' .. self.db.best))
+      local isNew = score > (self.bestBefore or 0)
+      self.idle:SetText((e.what == 'fire' and 'Burned! ' or e.what == 'hound' and 'A Core Hound got you! ' or 'A fire bat got you! ') .. score .. (score == 1 and ' point' or ' points'))
+      self.idle2:SetText(isNew and 'New best!' or ('Best: ' .. (self.db.best or 0)))
       self:refresh()
     end
   end
@@ -290,13 +320,15 @@ function G:OnUpdate(dt)
   if self.tick > 0.2 then self.tick = 0; self:refresh() end
 end
 function G:OnKey(key)
-  if key == 'SPACE' or key == 'UP' or key == 'W' then
-    if not self.s.done then self:jump() elseif not self.deadT then self:play() end
-    return true
+  if self:IsLive() then
+    if key == 'SPACE' or key == 'UP' or key == 'W' then self:jump(); return true end
+    if key == 'DOWN' or key == 'S' then R.setDuck(self.s, true); return true end
+    return false
   end
-  if key == 'DOWN' or key == 'S' then R.setDuck(self.s, true); return true end
-  if key == 'ENTER' and self.s.done then self:play(); return true end
-  return false
+  -- no run on: only Enter and Space start one, every other key is the player's own (walking, spells)
+  if key ~= 'ENTER' and key ~= 'SPACE' then return false end
+  if not self.s.done then self:jump() elseif key == 'ENTER' or not self.deadT then self:play() end
+  return true
 end
 function G:OnKeyUp(key)
   if key == 'SPACE' or key == 'UP' or key == 'W' then R.release(self.s) end
@@ -308,7 +340,7 @@ A.RegisterGame({
   tagline = 'Run through Molten Core. Jump the fire, duck the bats.',
   bestLine = function() local b = A.db('runner').best; return b and b > 0 and ('Best: ' .. b) or 'Play' end,
   help = {
-    '|cffffd040Run as far as you can.|r Space, Up, W or a click to jump - a short tap jumps lower, holding jumps higher. Down or S to duck.',
+    '|cffffd040Run as far as you can.|r Space, Up, W or a click to jump - a short tap jumps lower, holding jumps higher. Down or S to duck. A jump pressed just before landing still counts.',
     ' ',
     'Jump over the fire and the Core Hounds; duck under the fire bats. Souls float along the way: 50 points each. It gets faster the further you run.',
   },

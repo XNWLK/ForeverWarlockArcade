@@ -3,7 +3,8 @@
 -- the mouse are handled by web/wow-core.js (natives in the table __web). Not part of the addon.
 --
 -- Strict where the game is strict, so a mistake shows here first: SetText needs text, a FontString needs a font before
--- it shows text, SetPoint needs a known point name, numbers must be numbers.
+-- it shows text, SetPoint needs a known point name, numbers must be numbers. What the game would quietly do otherwise than
+-- meant is written down as a violation (once per object) and checked in tools/check-engine.js.
 local N = __web
 local floor, type, pairs, ipairs, tostring, select = math.floor, type, pairs, ipairs, tostring, select
 unpack = unpack or table.unpack
@@ -17,12 +18,27 @@ local SCRIPTS = { OnUpdate = 1, OnEvent = 1, OnShow = 1, OnHide = 1, OnEnter = 1
   PostClick = 1, PreClick = 1, OnEnable = 1, OnDisable = 1 }
 
 local function num(v, what) if type(v) ~= 'number' then error(what .. ': number expected, got ' .. type(v), 3) end return v end
+-- one violation, with the place in the addon it comes from
+local function violation(o, what)
+  o.__told = o.__told or {}
+  if o.__told[what] then return end
+  o.__told[what] = true
+  local where, i = '', 3
+  while true do
+    local d = debug.getinfo(i, 'Sl')
+    if not d then break end
+    if not d.source:find('wow.lua', 1, true) and (d.currentline or 0) > 0 then where = ' at ' .. d.source:gsub('^@', '') .. ':' .. math.floor(d.currentline); break end
+    i = i + 1
+  end
+  N.violation(what .. where)
+end
 local function isVisible(o) while o do if not o.__shown then return false end; o = o.__parent end; return true end
 local function fireShow(o, shown)
   -- OnShow / OnHide reach the frame and every shown child whose visibility really changed, like the game
   local s = o.__scripts and o.__scripts[shown and 'OnShow' or 'OnHide']
   if s then s(o) end
-  if o.__children then for _, c in ipairs(o.__children) do if c.__shown and c.__scripts then fireShow(c, shown) end end end
+  if shown and not isVisible(o) then return end   -- its OnShow hid it again: the children were never seen
+  if o.__children then for _, c in ipairs(o.__children) do if c.__shown and (c.__scripts or c.__children) then fireShow(c, shown) end end end
 end
 
 -- the object under the mouse: if it gets hidden it is left (OnLeave) at once, like in the game
@@ -33,7 +49,7 @@ local function dropHover()
   hovered = nil
   N.unhover(o.__id)
   local s = o.__scripts and o.__scripts.OnLeave
-  if s then call(s, o) end
+  if s and (not o.__disabled or o.__motion) then call(s, o) end
 end
 
 local Region = {}
@@ -113,8 +129,20 @@ function Texture:SetTexture(path)
   return path ~= nil
 end
 function Texture:GetTexture() return self.__tex end
-function Texture:SetColorTexture(r, g, b, a) num(r, 'SetColorTexture'); num(g, 'SetColorTexture'); num(b, 'SetColorTexture'); self.__tex = nil; N.color(self.__id, r, g, b, a or 1) end
-function Texture:SetVertexColor(r, g, b, a) num(r, 'SetVertexColor'); num(g, 'SetVertexColor'); num(b, 'SetVertexColor'); N.vcolor(self.__id, r, g, b, a or 1) end
+function Texture:SetColorTexture(r, g, b, a) num(r, 'SetColorTexture'); num(g, 'SetColorTexture'); num(b, 'SetColorTexture'); self.__tex = nil; self.__clear, self.__gradient = a == 0, nil; N.color(self.__id, r, g, b, a or 1) end
+-- A texture (and a text) has one alpha: SetAlpha and the last number of SetVertexColor / SetTextColor are the same one,
+-- the later call wins.
+local function colorAlpha(self, a) self.__alpha = math.max(0, math.min(1, a or 1)); N.alpha(self.__id, self.__alpha) end
+function Texture:SetVertexColor(r, g, b, a)
+  num(r, 'SetVertexColor'); num(g, 'SetVertexColor'); num(b, 'SetVertexColor')
+  self.__gradient = nil
+  N.vcolor(self.__id, r, g, b, 1); colorAlpha(self, a)
+end
+function Texture:SetAlpha(a)
+  Region.SetAlpha(self, a)
+  if a > 0 and self.__clear then violation(self, 'SetAlpha on a colour made with alpha 0 (stays invisible)') end
+  if self.__gradient then violation(self, 'SetAlpha on a gradient (may turn it white)') end
+end
 function Texture:SetTexCoord(l, r, t, b, ...)
   if select('#', ...) > 0 then error('SetTexCoord: the 8-number form is not supported by the web page', 2) end
   num(l, 'SetTexCoord'); num(r, 'SetTexCoord'); num(t, 'SetTexCoord'); num(b, 'SetTexCoord'); N.coords(self.__id, l, r, t, b)
@@ -126,6 +154,7 @@ function Texture:SetBlendMode(m) N.blend(self.__id, m or 'BLEND') end
 function Texture:SetGradient(orient, c1, c2)
   if orient ~= 'VERTICAL' and orient ~= 'HORIZONTAL' then error('SetGradient: VERTICAL or HORIZONTAL', 2) end
   if type(c1) ~= 'table' or type(c2) ~= 'table' then error('SetGradient: colours made with CreateColor expected', 2) end
+  self.__gradient = true
   N.gradient(self.__id, orient, c1.r, c1.g, c1.b, c1.a or 1, c2.r, c2.g, c2.b, c2.a or 1)
 end
 -- slicing: the web page draws the addon's rounded shapes (Media\rr*, rl*, shadow) as CSS boxes, so the margins only matter in the game
@@ -160,7 +189,7 @@ function FontString:SetText(t)
 end
 function FontString:SetFormattedText(fmt, ...) self:SetText(string.format(fmt, ...)) end
 function FontString:GetText() return self.__text end
-function FontString:SetTextColor(r, g, b, a) num(r, 'SetTextColor'); num(g, 'SetTextColor'); num(b, 'SetTextColor'); self.__color = { r, g, b, a or 1 }; N.tcolor(self.__id, r, g, b, a or 1) end
+function FontString:SetTextColor(r, g, b, a) num(r, 'SetTextColor'); num(g, 'SetTextColor'); num(b, 'SetTextColor'); self.__color = { r, g, b, a or 1 }; N.tcolor(self.__id, r, g, b, 1); colorAlpha(self, a) end
 function FontString:GetTextColor() local c = self.__color or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4] end
 function FontString:SetJustifyH(j) self.__jh = j; N.justify(self.__id, j or 'CENTER', self.__jv or 'MIDDLE') end
 function FontString:SetJustifyV(j) self.__jv = j; N.justify(self.__id, self.__jh or 'CENTER', j or 'MIDDLE') end
@@ -233,6 +262,7 @@ function Frame:Lower() end
 function Frame:SetToplevel() end
 function Frame:SetScale(s) num(s, 'SetScale'); if s <= 0 then error('SetScale: must be above 0', 2) end; self.__scale = s; N.scale(self.__id, s) end
 function Frame:GetScale() return self.__scale or 1 end
+function Frame:SetDontSavePosition() end
 function Frame:SetMovable(v) self.__movable = v end
 function Frame:IsMovable() return self.__movable end
 function Frame:SetResizable() end
@@ -269,11 +299,14 @@ function Button:__click(button, down)
   if s and s.OnClick then s.OnClick(self, button, down) end
   if s and s.PostClick then s.PostClick(self, button, down) end
 end
-function Button:Enable() if self.__disabled then self.__disabled = false; local s = self:GetScript('OnEnable'); if s then s(self) end end end
-function Button:Disable() if not self.__disabled then self.__disabled = true; local s = self:GetScript('OnDisable'); if s then s(self) end end end
+-- a disabled button gets no OnEnter / OnLeave unless SetMotionScriptsWhileDisabled allows it: it is left when it is
+-- disabled under the mouse, and entered when it is enabled there
+local function motion(self, name) if hovered == self and not self.__motion then local s = self:GetScript(name); if s then s(self) end end end
+function Button:Enable() if self.__disabled then self.__disabled = false; local s = self:GetScript('OnEnable'); if s then s(self) end; motion(self, 'OnEnter') end end
+function Button:Disable() if not self.__disabled then motion(self, 'OnLeave'); self.__disabled = true; local s = self:GetScript('OnDisable'); if s then s(self) end end end
 function Button:SetEnabled(v) if v then self:Enable() else self:Disable() end end
 function Button:IsEnabled() return not self.__disabled end
-function Button:SetMotionScriptsWhileDisabled() end
+function Button:SetMotionScriptsWhileDisabled(v) self.__motion = v and true or false end
 
 local KINDS = { Frame = Frame, Button = Button }
 function CreateFrame(kind, name, parent, template, id)
@@ -347,10 +380,16 @@ function GetBuildInfo() return '1.60.1', 'web', 'web', 16001 end
 function InCombatLockdown() return N.combat() end
 function issecretvalue() return false end
 function debugprofilestop() return N.now() * 1000 end
-function PlaySound(kit, channel) N.sound(tostring(kit)); return true end
+-- the text box being typed in (the page has none; the checks set host.typing)
+local textBox = {}
+function GetCurrentKeyBoardFocus() if N.typing() then return textBox end end
+local speaker = {}
+function PlaySound(kit, channel) if kit == 3081 then violation(speaker, 'PlaySound 3081 is the whisper sound') end; N.sound(tostring(kit)); return true end
 function PlaySoundFile(path, channel) N.soundFile(tostring(path)); return true end
 function StopSound() end
-function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a or 1, GetRGB = function(c) return c.r, c.g, c.b end, GetRGBA = function(c) return c.r, c.g, c.b, c.a end } end
+-- (a colour costs the game a new table with 14 functions: the checks count them)
+__webColors = 0
+function CreateColor(r, g, b, a) __webColors = __webColors + 1; return { r = r, g = g, b = b, a = a or 1, GetRGB = function(c) return c.r, c.g, c.b end, GetRGBA = function(c) return c.r, c.g, c.b, c.a end } end
 function wipe(t) for k in pairs(t) do t[k] = nil end; return t end
 table.wipe = wipe
 tinsert, tremove, format, strrep, strsub, strlen, strupper, strlower, strfind, strmatch, gsub = table.insert, table.remove, string.format, string.rep, string.sub, string.len, string.upper, string.lower, string.find, string.match, string.gsub
@@ -392,6 +431,16 @@ function C_Timer.NewTimer(sec, fn) return C_Timer.NewTicker(sec, fn, 1) end
 C_AddOns = { GetAddOnMetadata = function(addon, field) return N.meta(field) end, IsAddOnLoaded = function() return true end }
 C_Spell = { GetSpellTexture = function(id) return id and ('spell:' .. tostring(id)) or nil end }
 C_Item = { GetItemIconByID = function(id) return id and ('item:' .. tostring(id)) or nil end }
+
+-- What the arcade may know of the page and ask of it (A.page there; nil in the game). Changes come as events:
+-- ARCADE_PAGE_AWAY / _BACK, ARCADE_PAGE_FULL (full screen on or off), ARCADE_TOUCH (the first finger),
+-- ARCADE_PRESS_LOST (the browser took a finger away: no release that acts).
+__webPage = {
+  touch = N.page('touch'), calm = N.page('calm'), canFull = N.page('canFull'),
+  isFull = function() return N.page('full') end,
+  toggleFull = function() N.tellPage('full') end,
+  live = function(v) N.tellPage('live', v and true or false) end,   -- a round in which time matters: no zooming
+}
 
 -- Called by the page --------------------------------------------------------------------------------------------
 local function handler(err) return tostring(err) .. '\n' .. debug.traceback('', 2) end
@@ -435,6 +484,7 @@ function __webScript(id, name, a, b)
     return true
   end
   if name == 'OnEnter' then hovered = o elseif name == 'OnLeave' and hovered == o then hovered = nil end
+  if (name == 'OnEnter' or name == 'OnLeave') and o.__disabled and not o.__motion then return false end
   local s = o.__scripts and o.__scripts[name]
   if s then call(s, o, a, b); return true end
   return false

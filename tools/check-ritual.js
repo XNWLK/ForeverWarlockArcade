@@ -2,7 +2,8 @@
 // for 15 rounds - each round one longer; a wrong rune breaks it and the best is kept; presses while the sequence is
 // shown are ignored; leaving and coming back mid-sequence shows it again.
 // Also: the best is kept after every round done, not only when it breaks; a pause while the sequence is shown shows it
-// again from the start; IsLive only while it is shown.
+// again from the start; IsLive only while it is shown; "new best!" only for a longer ritual than any before; the arrows and
+// numbers are the player's own keys while no ritual is on.
 //   node tools/check-ritual.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -69,6 +70,39 @@ end
 const rb = String(host.call('RBEST'));
 console.log('best kept, paused: ' + rb);
 if (rb !== 'ok') fail += 'best kept, paused: ' + rb + '\n';
+host.run(`
+local A = __ADDON_NS
+function RNEW()
+  local g = A.games.ritual.obj
+  local function own() for _, k in ipairs({ '1', '4', 'UP', 'DOWN', 'LEFT', 'RIGHT' }) do if g:OnKey(k) then return k end end end
+  local function ritual(rounds)
+    g:play()
+    local s = g.s
+    for r = 1, rounds + 1 do
+      while s.phase ~= 'repeat' do if not g:OnKey('UP') then error('the arrows are not used in a ritual') end; g:OnUpdate(1 / 30) end
+      if r <= rounds then for _, i in ipairs(s.seq) do g:press(i) end else g:press(s.seq[1] % 4 + 1) end
+    end
+    return g.phaseT:GetText():match('new best!') ~= nil
+  end
+  g.db.best = nil; g.s = nil
+  if own() then return own() .. ' is taken before the start' end
+  if ritual(0) then return 'nothing kept is called a new best' end
+  if own() then return own() .. ' is taken when it is over' end
+  if not ritual(3) then return 'three runes, no "new best!": ' .. g.phaseT:GetText() end
+  if ritual(3) or ritual(2) then return 'not longer than before, but called a new best' end
+  return (ritual(4) and g.db.best == 4) and 'ok' or 'four runes, no "new best!"'
+end
+`, '=rnew');
+{ const r = String(host.call('RNEW')); console.log('new best, own keys: ' + r); if (r !== 'ok') fail += 'new best, own keys: ' + r + '\n'; }
+host.run(`
+function ONE()
+  local db, def = __ADDON_NS.db('ritual'), __ADDON_NS.games.ritual
+  local keep = db.best
+  db.best = 1; local a = def.bestLine(); db.best = 2; local b = def.bestLine(); db.best = keep
+  return (a == 'Best: 1 rune' and b == 'Best: 2 runes') and 'ok' or a .. ', ' .. b
+end
+`, '=texts');
+{ const r = String(host.call('ONE')); console.log('one rune, two runes: ' + r); if (r !== 'ok') fail += 'one rune, two runes: ' + r + '\n'; }
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

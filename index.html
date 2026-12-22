@@ -5,17 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Forever Warlock Arcade</title>
 <meta name="description" content="Little Warlock games for WoW: Forever fans - in the browser and as an addon in the game.">
+<meta name="theme-color" content="#050309">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Forever Warlock Arcade">
+<meta property="og:title" content="Forever Warlock Arcade">
+<meta property="og:description" content="Little Warlock games for WoW: Forever fans - in the browser and as an addon in the game.">
+<meta property="og:url" content="https://xnwlk.github.io/ForeverWarlockArcade/">
+<meta property="og:image" content="https://xnwlk.github.io/ForeverWarlockArcade/art/preview.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Forever Warlock Arcade: a window full of little Warlock games">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://xnwlk.github.io/ForeverWarlockArcade/">
 <link rel="icon" href="art/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="art/icon-400.png">
+<link rel="manifest" href="web/app.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Philosopher:wght@400;700&family=Roboto+Condensed:wght@400;700&display=swap" rel="stylesheet">
+<!-- media="print": the start never waits for the font server; the loader below switches it on once it is there -->
+<link id="fonts" rel="stylesheet" media="print" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Philosopher:wght@400;700&family=Roboto+Condensed:wght@400;700&display=swap">
+<noscript><style>#loading { display: none !important; }</style></noscript>
 <style>
   :root { --bg: #050309; --bar: rgba(16, 11, 24, 0.85); --line: rgba(140, 100, 210, 0.22); --text: #b9adc9; --link: #f0cd6e; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
     font: 13px/1.3 'Roboto Condensed', 'Arial Narrow', sans-serif; }
-  body { display: flex; flex-direction: column;
+  /* 100dvh: what a phone really shows (its address bar comes and goes); the paddings keep clear of a notch */
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; box-sizing: border-box; overscroll-behavior: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: radial-gradient(ellipse at 25% 10%, #22123a 0%, transparent 55%), radial-gradient(ellipse at 85% 95%, #0d2412 0%, transparent 50%), var(--bg); }
-  #stage { position: relative; flex: 1; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  /* touch-action: web/wow-dom.js sets it to none while a round runs in which time matters */
+  #stage { position: relative; flex: 1; overflow: hidden; touch-action: pinch-zoom; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .wow-ui { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .wow-ui > div { position: absolute; box-sizing: border-box; pointer-events: none; }
   .wow-ui > .wow-frame { pointer-events: auto; }
@@ -28,7 +48,7 @@
   .wow-tip-row { display: flex; gap: 14px; justify-content: space-between; }
   .wow-tip-row.head { font-size: 14px; margin-bottom: 2px; }
   .wow-tip-row .right { white-space: nowrap; }
-  .wow-bars { position: fixed; left: 0; right: 0; bottom: 28px; z-index: 99999; }
+  .wow-bars { position: fixed; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom)); z-index: 99999; }
   .wow-error { display: none; padding: 6px 12px; background: #4a0d0d; color: #ffd5d5; font: 12px monospace; white-space: pre-wrap; }
   .wow-note { display: none; padding: 8px 12px; background: #2c1d0a; border-top: 1px solid rgba(240, 205, 110, 0.5); color: #ffe9b8;
     font: 14px/1.4 'Roboto Condensed', 'Arial Narrow', sans-serif; text-align: center; }
@@ -47,37 +67,108 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes pulse { 50% { opacity: 0.6; } }
   body.ready #loading { display: none; }
+  /* a phone held upright: the window is only as wide as the screen, with a lot of room above and below it */
+  #turn { display: none; position: absolute; z-index: 5; top: 10px; left: 10px; right: 10px; align-items: center; justify-content: center; gap: 12px;
+    padding: 8px 12px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+  #turn button { padding: 6px 14px; border: 1px solid rgba(240, 205, 110, 0.6); border-radius: 6px; background: #5a4216; color: #fff; font: inherit; cursor: pointer; }
+  @media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) { body.ready:not(.turned) #turn { display: flex; } }
+  /* a narrow page: the links alone, small enough for one line; what is still too long scrolls from its start */
+  @media (max-width: 600px) { footer { justify-content: space-between; gap: 8px; padding: 0 6px; font-size: 11px; } footer > span { display: none; } }
+  /* little height (a phone held sideways) or full screen: all of it for the arcade */
+  @media (max-height: 450px) { footer { display: none; } .wow-bars { bottom: env(safe-area-inset-bottom); } }
+  :fullscreen footer { display: none; }
+  :fullscreen .wow-bars { bottom: 0; }
+  @media (prefers-reduced-motion: reduce) { #loading, #loading::before { animation: none; } footer a { transition: none; } }
 </style>
 </head>
 <body>
-<div id="stage"><div id="loading">Summoning the arcade...</div></div>
+<div id="stage">
+  <div id="loading" role="status">Summoning the arcade...</div>
+  <div id="turn"><span>Turn your phone sideways for a bigger window.</span><button type="button">OK</button></div>
+</div>
 <footer>
   <span>Forever Warlock Arcade</span><span class="sep">|</span>
   <a href="https://github.com/XNWLK/ForeverWarlockArcade" target="_blank" rel="noopener">GitHub</a>
   <a href="https://www.curseforge.com/wow/addons/warlock-arcade" target="_blank" rel="noopener">In-game addon</a><span class="sep">|</span>
-  <a href="https://xnwlk.github.io/WarlockSIM/" target="_blank" rel="noopener">Warlock SIM</a>
+  <a href="https://xnwlk.github.io/WarlockSIM/" target="_blank" rel="noopener">Forever Warlock Sim</a>
   <a href="https://xnwlk.github.io/ForeverWarlocking/" target="_blank" rel="noopener">Forever Warlocking</a>
   <a href="https://www.curseforge.com/wow/addons/xns-warlock-sim" target="_blank" rel="noopener">Sim addon</a>
 </footer>
 <noscript><p style="position:fixed;top:40%;width:100%;text-align:center">The arcade needs JavaScript.</p></noscript>
 <script>
-// Loads the page's scripts with this build's fingerprint (web/build.txt, always read fresh), so a browser that has
-// an older version cached never mixes old and new files.
+// Loads the arcade. web/build.json (always read fresh, made by tools/stamp.js) says which files belong to this version:
+// web/pack.js, one file with everything that changes, and the big files that rarely do. They are read side by side and
+// kept by the browser under their own fingerprint, so a new version only loads what changed.
+// On localhost (tools/serve.js) the single files are read instead, so an edit shows without tools/stamp.js; ?pack=1 tries the pack.
 (function () {
-  var list = ['web/fengari.js', 'web/wow-core.js', 'web/wow-dom.js', 'web/sound.js', 'web/icons.js'];
-  function go(v) {
-    (function next(i) {
-      if (i >= list.length) { WowDom.start({ addon: 'WarlockArcade', version: v }); return; }
-      var s = document.createElement('script');
-      s.src = list[i] + '?v=' + v;
-      s.onload = function () { next(i + 1); };
-      s.onerror = function () { document.getElementById('loading').textContent = 'Could not load the arcade - please reload the page.'; };
-      document.body.appendChild(s);
-    })(0);
+  var box = document.getElementById('loading');
+  var single = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && !/[?&]pack=1\b/.test(location.search);
+  var SINGLE = ['web/fengari.js', 'web/wow-core.js', 'web/wow-dom.js', 'web/sound.js', 'web/icons.js'];
+  function read(url, cache) {
+    return fetch(url, { cache: cache || 'default' }).then(function (r) { if (!r.ok) throw new Error(url + ': ' + r.status); return r; });
   }
-  fetch('web/build.txt', { cache: 'no-store' })
-    .then(function (r) { return r.ok ? r.text() : String(Date.now()); })
-    .then(function (t) { go(t.trim()); }, function () { go(String(Date.now())); });
+  // the bytes are the ones the fingerprint was made of? (For a few minutes after an update a server can still hand out the
+  // file of before under the new address: that one must not be kept.)
+  function fits(bytes, print) {
+    if (!window.crypto || !crypto.subtle) return Promise.resolve(true);
+    return crypto.subtle.digest('SHA-256', bytes).then(function (d) {
+      return Array.from(new Uint8Array(d).slice(0, 6), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('') === print;
+    });
+  }
+  function load(store, file, print, cache) {
+    var url = file + '?v=' + print;
+    return (store && !cache ? store.match(url).catch(function () {}) : Promise.resolve()).then(function (kept) {
+      if (kept) return kept.text();
+      return read(url, cache).then(function (r) {
+        var copy = r.clone();
+        return r.arrayBuffer().then(function (bytes) {
+          return fits(bytes, print).then(function (ok) {
+            if (!ok && !cache) return load(store, file, print, 'reload');
+            if (ok && store) store.put(url, copy).catch(function () {});
+            return new TextDecoder().decode(bytes);
+          });
+        });
+      });
+    });
+  }
+  function run(file, code) {
+    var s = document.createElement('script');
+    s.textContent = code + '\n//# sourceURL=' + file;
+    document.body.appendChild(s);
+  }
+  function start(version) { WowDom.start({ addon: 'WarlockArcade', version: version, pack: window.ARCADE_PACK }); }
+  function singles() {
+    var v = String(Date.now());
+    return Promise.all(SINGLE.map(function (f) { return read(f + '?v=' + v).then(function (r) { return r.text(); }); }))
+      .then(function (codes) { codes.forEach(function (c, i) { run(SINGLE[i], c); }); start(v); });
+  }
+  function packed(build) {
+    var names = Object.keys(build.files);
+    return (window.caches ? caches.open('warlock-arcade').catch(function () {}) : Promise.resolve()).then(function (store) {
+      return Promise.all(names.map(function (f) { return load(store, f, build.files[f]); })).then(function (codes) {
+        codes.forEach(function (c, i) { run(names[i], c); });
+        start(build.build);
+        // what earlier versions left behind
+        var now = names.map(function (f) { return new URL(f + '?v=' + build.files[f], location.href).href; });
+        if (store) store.keys().then(function (all) { all.forEach(function (q) { if (now.indexOf(q.url) < 0) store.delete(q); }); }).catch(function () {});
+      });
+    });
+  }
+  // The fonts: loaded beside everything else. web/wow-dom.js waits a moment for them and measures again if they come later.
+  var link = document.getElementById('fonts');
+  window.ARCADE_FONTS = new Promise(function (done) {
+    function here() {
+      link.media = 'all';
+      if (!document.fonts) return done();
+      Promise.all(['Philosopher', 'Roboto Condensed', 'Cinzel'].map(function (n) {
+        return Promise.all([400, 700].map(function (w) { return document.fonts.load(w + ' 16px "' + n + '"'); }));
+      })).then(done, done);
+    }
+    if (link.sheet) here(); else { link.onload = here; link.onerror = done; }
+  });
+  document.querySelector('#turn button').onclick = function () { document.body.classList.add('turned'); };
+  (single ? singles() : read('web/build.json', 'no-store').then(function (r) { return r.json(); }).then(packed, singles))
+    .catch(function (e) { console.error(e); box.textContent = 'Could not load the arcade - please reload the page.'; });
 })();
 </script>
 </body>

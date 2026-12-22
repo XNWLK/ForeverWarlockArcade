@@ -4,7 +4,14 @@
 //   node tools/check-api.js
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..'), REF = path.join(ROOT, 'private', 'ref'), ADDON = path.join(ROOT, 'WarlockArcade');
-if (!fs.existsSync(path.join(REF, 'GlobalAPI.lua'))) { console.log('SKIPPED: private/ref/ is missing (the Forever API lists are not in the repository)'); process.exit(0); }
+// (the exit code stays 0, a fresh copy of the repository cannot have the lists - but nobody may take that for a pass:
+// check-all.js shows a line that starts with SKIPPED in its summary)
+if (!fs.existsSync(path.join(REF, 'GlobalAPI.lua'))) {
+  console.log('!'.repeat(100) + '\n!!!! NOTHING WAS CHECKED. Do not release from here: a name the game does not have breaks the addon for everyone.\n' +
+    '!!!! The lists of the Forever client belong in ' + REF + ' (not in the repository, see the backup).\n' + '!'.repeat(100) +
+    '\n!!!! SKIPPED !!!! NOT CHECKED against the Forever client: private/ref/ is missing');
+  process.exit(0);
+}
 const names = f => new Set((fs.readFileSync(path.join(REF, f), 'utf8').match(/"([^"\n]+)"/g) || []).map(s => s.slice(1, -1)));
 const api = names('GlobalAPI.lua'), framexml = names('FrameXML.lua'), frames = names('Frames.lua'), mixins = names('Mixins.lua'),
   widget = names('WidgetAPI.lua'), templates = names('Templates.lua'), events = names('Events.lua');

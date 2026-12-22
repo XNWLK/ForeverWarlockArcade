@@ -80,6 +80,22 @@ host.run('__ADDON_NS.games.crack.obj:openPractice()');
 const l = String(host.call('XPLAY', true));
 console.log('lost: ' + l);
 if (l !== 'true false Out of tries - the opener was:') fail += 'lost play: ' + l + '\n';
+host.run(`function XKEYS() local out = {}; for _, k in ipairs({ '1', '6', 'BACKSPACE', 'ENTER' }) do out[#out + 1] = tostring(__ADDON_NS.key(k)) end; return table.concat(out, ' ') end`, '=xkeys');
+if (String(host.call('XKEYS')) !== 'false false false false') fail += 'keys taken after the opener is lost: ' + host.call('XKEYS') + '\n';
+host.run('__ADDON_NS.games.crack.obj:openPractice()');
+if (String(host.call('XKEYS')) !== 'true true true true') fail += 'keys not taken while there is an opener to crack\n';
+host.run(`function XTEXTS()
+  local g = __ADDON_NS.games.crack.obj
+  g:openPractice(); g.s.code = { 1, 2, 3, 4 }
+  for _, v in ipairs({ 1, 3, 2, 5 }) do g:add(v) end
+  g:add(6); local out = { g.msg:GetText() }
+  g:submit(); out[2] = g.rows[1].count:GetText():gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('|n', ', ')
+  for _ = 1, 6 do for _ = 1, 4 do g:add(5) end; g:submit() end
+  out[3] = g.msg:GetText()
+  return table.concat(out, ' / ')
+end`, '=xtexts');
+const texts = String(host.call('XTEXTS'));
+if (texts !== 'Four picked - press Guess or Back / 1 gold, 2 silver / 1 try left') fail += 'texts: ' + texts + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

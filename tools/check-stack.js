@@ -2,7 +2,9 @@
 // own keys (turn, move, drop); it must break many rows. Also: every piece turned four times is back where it was, the
 // square turns in place, a turn by the wall kicks off it, rows broken together score the spell's damage x rows x level,
 // a well filled without care ends the game.
-// Also: Space mashed when it ends does not wipe the result; a pause lets go of the held keys; IsLive.
+// Also: Space mashed when it ends does not wipe the result; a pause lets go of the held keys; IsLive; the best is kept
+// while the round runs; with no round on only Enter and Space are used; two pads held at once; a frame in which nothing
+// changes makes no colours and touches no cell, and what is drawn is what a full redraw would draw.
 //   node tools/check-stack.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -171,6 +173,129 @@ if (/BAD/.test(mash)) fail += 'keys mashed at the end: ' + mash + '\n';
 const sp = String(host.call('SPAUSE'));
 console.log('paused with keys held: ' + sp);
 if (sp !== 'ok') fail += 'paused with keys held: ' + sp + '\n';
+host.run(`
+local A = __ADDON_NS
+local T = A.StackRules
+function SBEST()
+  local g = A.games.stack.obj
+  g.db.best = nil; g:play()
+  local s = g.s
+  g:OnKey('SPACE')
+  if s.done or s.score == 0 or g.db.best ~= s.score then return 'dropped for ' .. s.score .. ' points, best kept: ' .. tostring(g.db.best) end
+  g:OnKey('DOWN'); for i = 1, 5 do g:OnUpdate(0.05) end; g:OnKeyUp('DOWN')
+  if g.db.best ~= s.score then return 'dropped slowly to ' .. s.score .. ' points, best kept: ' .. tostring(g.db.best) end
+  local n = 0
+  while not s.done and n < 80 do n = n + 1; g:OnKey('SPACE') end
+  if g.db.best ~= s.score or not g.idle:GetText():match('New best!') then return 'no "New best!" at the end: ' .. g.idle:GetText() end
+  g.db.best = 1e6; DIE(g)
+  return (g.db.best == 1e6 and not g.idle:GetText():match('New best!')) and 'ok' or 'a worse round is called a new best'
+end
+-- with no round on, the walking keys go on to the game
+function SKEYS()
+  local g = A.games.stack.obj
+  local function dead(when)
+    local s = g.s
+    for _, k in ipairs({ 'W', 'A', 'S', 'D', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'X', 'Z' }) do
+      if g:OnKey(k) then return k .. ' is taken ' .. when end
+      g:OnKeyUp(k)
+      if g.s ~= s then return k .. ' starts a round ' .. when end
+    end
+  end
+  g.s, g.deadT = nil, nil; g:Show()
+  local r = dead('before the start')
+  if r then return r end
+  if not g:OnKey('SPACE') or not g:IsLive() then return 'Space does not start' end
+  if not g:OnKey('A') then return 'A is not used in a round' end
+  g:OnKeyUp('A')
+  DIE(g)
+  r = dead('right after the end')
+  for i = 1, 20 do g:OnUpdate(0.05) end
+  return r or dead('after the end') or 'ok'
+end
+local fills, colors, shows = 0, 0, 0
+local make = CreateColor
+function CreateColor(...) colors = colors + 1; return make(...) end
+local function hook(t)
+  local grad, shown, show, hide = t.SetGradient, t.SetShown, t.Show, t.Hide
+  t.SetGradient = function(...) fills = fills + 1; return grad(...) end
+  t.SetShown = function(...) shows = shows + 1; return shown(...) end
+  t.Show = function(...) shows = shows + 1; return show(...) end
+  t.Hide = function(...) shows = shows + 1; return hide(...) end
+end
+-- calls and colours of a frame in a well with many settled cells: nothing moves / the piece falls a row / it settles
+function SFRAME()
+  local g = A.games.stack.obj
+  for r = 1, T.H do for q = 1, T.W do hook(g.cells[r][q]) end end
+  g:play()
+  local s = g.s
+  for i = 1, 7 do s.col = 1 + (i % 4) * 2; T.drop(s) end
+  g:handle(); g:draw()
+  s.fall, s.lock = 0, 0
+  fills, colors, shows = 0, 0, 0
+  for i = 1, 10 do g:OnUpdate(0.001) end
+  local still = (colors + fills + shows) / 10
+  local a, b = colors, fills
+  s.fall = T.speed(s); g:OnUpdate(0.001)
+  local falling = colors + fills + shows - still * 10
+  fills, colors, shows = 0, 0, 0
+  g:OnKey('SPACE')
+  return string.format('%.0f %.0f %.0f %.0f', still, falling, fills, colors)
+end
+`, '=sround');
+const sb = String(host.call('SBEST'));
+console.log('best kept as it goes: ' + sb);
+if (sb !== 'ok') fail += 'best kept as it goes: ' + sb + '\n';
+const sk = String(host.call('SKEYS'));
+console.log('keys with no round on: ' + sk);
+if (sk !== 'ok') fail += 'keys with no round on: ' + sk + '\n';
+
+// two fingers on the pads: each lets go only of its own
+const button = t => [...host.nodes.values()].find(n => n.kind === 'button' && [...host.nodes.values()].some(f => f.parent === n.id && f.kind === 'font' && f.text === t) && n.vis).id;
+const down = t => host.script(button(t), 'OnMouseDown', 'LeftButton'), up = t => host.script(button(t), 'OnMouseUp', 'LeftButton');
+host.run(`
+function SWIDE() local g = __ADDON_NS.games.stack.obj; g:play(); local s = g.s; s.kind, s.rot, s.row, s.col = 2, 0, 1, 5; g:draw() end
+function SWAIT(sec) local g = __ADDON_NS.games.stack.obj; for i = 1, math.floor(sec / 0.02 + 0.5) do g:OnUpdate(0.02) end; return g.s.col end
+function SHELD() local g = __ADDON_NS.games.stack.obj; local t = {}; for k in pairs(g.held) do t[#t + 1] = k end; table.sort(t); return table.concat(t, ' ') end
+`, '=spads');
+host.run('__ADDON_NS.open("stack")'); host.run('SWIDE()'); host.layout();
+const pads = [];
+down('Left'); pads.push(+host.call('SWAIT', 0.02));                       // 4
+down('Right'); pads.push(+host.call('SWAIT', 0.02));                      // back to 5
+up('Left'); pads.push(+host.call('SWAIT', 0.6));                          // Right still held: to the wall (9)
+up('Right'); pads.push(+host.call('SWAIT', 0.3));                         // nothing moves any more
+down('Left'); down('Right'); host.call('SWAIT', 0.02);
+pads.push(+host.call('SWAIT', 0.4)); up('Right'); pads.push(+host.call('SWAIT', 0.4)); up('Left');
+host.run('SWIDE()'); down('Down'); down('Turn'); up('Turn'); const still = String(host.call('SHELD')); down('Left'); up('Down'); const left = String(host.call('SHELD')); up('Left');
+const padsay = pads.join(' ') + ' | ' + still + ' | ' + left + ' | ' + host.call('SHELD');
+console.log('two pads at once: ' + padsay);
+if (!(pads[0] === 4 && pads[1] === 5 && pads[2] === 9 && pads[3] === 9 && pads[4] === 9 && pads[5] <= 3) || still !== 'DOWN' || left !== 'LEFT' || host.call('SHELD') !== '') fail += 'two pads at once: ' + padsay + '\n';
+
+// the work of one frame, and the picture against a full redraw (everything drawn before forgotten)
+const work = String(host.call('SFRAME')).split(' ').map(Number);
+console.log('calls on the settled cells and colours made in a frame: ' + work[0] + ' when nothing moves, ' + work[1] + ' when the piece falls a row, ' + work[2] + ' cells painted and ' + work[3] + ' colours made when it settles');
+if (work[0] || work[1] || work[2] !== 4 || work[3]) fail += 'too much drawn in a frame: ' + work.join(' ') + '\n';
+host.run(`
+function SREDRAW() local g = __ADDON_NS.games.stack.obj; g.drawn, g.pieceKind, g.nextKind = nil, nil, nil; for _, row in ipairs(g.cells) do for _, t in ipairs(row) do t.spell = nil; t:Hide() end end; g:draw() end
+function SDROP(n) local g = __ADDON_NS.games.stack.obj; g:play(); for i = 1, n do if not g.s.done then g.s.col = 1 + (i * 3) % 8; if not __ADDON_NS.StackRules.fits(g.s, g.s.kind, 0, g.s.row, g.s.col) then g.s.col = 4 end; g:OnKey('SPACE'); g:OnUpdate(0.03) end end end
+`, '=sredraw');
+const picture = () => [...host.nodes.values()].filter(n => n.kind === 'tex' && n.vis).map(n => [n.id, JSON.stringify(n.gradient), JSON.stringify(n.vcolor), JSON.stringify(n.points)].join()).join('\n');
+for (const n of [0, 1, 5, 9, 14, 60]) {
+  host.run('math.randomseed(' + n + '); SDROP(' + n + ')'); host.layout();
+  const a = picture(); host.run('SREDRAW()'); host.layout();
+  if (a !== picture()) fail += 'after ' + n + ' pieces the picture is not what a full redraw gives\n';
+}
+host.run(`
+function ONE() local g = __ADDON_NS.games.stack.obj; g:play(); g.s.lines = 1; g:finish(); local a = g.idle:GetText(); g.s.lines = 2; g:finish(); return (a:match(', 1 row$') and g.idle:GetText():match(', 2 rows$')) and 'ok' or a end
+`, '=texts');
+{ const r = String(host.call('ONE')); console.log('one row, two rows: ' + r); if (r !== 'ok') fail += 'one row, two rows: ' + r + '\n'; }
+// how much of a texture is seen: the alpha of its colour, of its tint and its own
+const strength = id => { const n = host.node(id); host.layout(); return n.vis ? (n.color ? n.color[3] : 1) * (n.vcolor ? n.vcolor[3] : 1) * n.ealpha : 0; };
+host.run("function SFLASH() return __ADDON_NS.games.stack.obj.flash.__id end; function SCLEAR() local g = __ADDON_NS.games.stack.obj; local T = __ADDON_NS.StackRules; g:play(); local s = g.s; for q = 1, T.W do if q < 4 or q > 7 then s.grid[T.H][q] = 'shadowBolt' end end; s.kind, s.rot, s.row, s.col = 1, 0, 1, 4; g:OnKey('SPACE'); return s.lines end");
+{
+  const lines = host.call('SCLEAR'); host.advance(0.04, 0.04); const lit = strength(host.call('SFLASH')); host.advance(0.5); const off = strength(host.call('SFLASH'));
+  console.log('a row broken: the well lights up ' + lit.toFixed(2) + ', later ' + off.toFixed(2));
+  if (lines !== 1 || !(lit > 0.05 && lit < 0.3) || off) fail += 'the well does not light up when a row breaks: ' + lines + ' ' + lit + ' ' + off + '\n';
+}
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

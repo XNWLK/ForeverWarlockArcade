@@ -1,5 +1,5 @@
 -- Spell Lock!: four enemy casters cast Warlock spells at you - real cast times, and a cast that finishes hits you for
--- that spell's real damage (the sim's standard character: 4655 health). Your Felhunter's Spell Lock stops a cast, but
+-- that spell's real damage (a DoT: half its ticks); your health is the sim's standard character's. Your Felhunter's Spell Lock stops a cast, but
 -- it needs a moment to come back: choose which cast to stop. The later you stop it, the more points. Survive 75 s;
 -- the casters get quicker every 20 s.
 local ADDON, A = ...
@@ -30,7 +30,7 @@ function L.new(seed)
   for i = 1, 4 do s.foes[i] = { wait = L.JOIN[i] + 0.8 + i * 0.4 } end
   return s
 end
--- quicker every 15 s: casts down to half their time, shorter pauses
+-- quicker every 20 s: shorter casts and pauses, down to 79% at the end
 function L.pace(s) return 1 - 0.07 * min(5, floor(s.t / 20)) end
 local function startCast(s, f)
   local key = L.CASTS[floor(s.rand() * #L.CASTS) + 1]
@@ -117,7 +117,7 @@ function G:build()
     b.bar = K.box(b, FW - 28, 16, { 0.05, 0.04, 0.07 }, C.line, 1)
     b.bar:SetPoint('BOTTOM', 0, 18)
     b.barFill = K.shape(b.bar, 'ARTWORK', 'rr4'); b.barFill:SetPoint('TOPLEFT', 1, -1); b.barFill:SetPoint('BOTTOMLEFT', 1, 1)
-    b.barT = K.text(b.bar, 10, { 1, 1, 1 }, 'CENTER', K.FONT_NUM, 'OUTLINE'); b.barT:SetPoint('CENTER')
+    b.barT = K.text(b.bar, 11, { 1, 1, 1 }, 'CENTER', K.FONT_NUM, 'OUTLINE'); b.barT:SetPoint('CENTER')
     b.i = i
     b:SetScript('OnMouseDown', function(btn) self:lock(btn.i) end)
     self.foes[i] = b
@@ -154,6 +154,13 @@ function G:Show() self.f:Show(); self:refresh() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
 function G:IsLive() return self.s ~= nil and not self.s.done end
 function G:OnPause() end   -- nothing is held: a lock is one press
+-- ends the fight without a result or a record: back to the start screen
+function G:Stop()
+  self.s = nil
+  self.pop:clear()
+  self.msg:SetText('')
+  self:refresh()
+end
 function G:lock(i)
   local s = self.s
   if not s or s.done then return end
@@ -182,7 +189,8 @@ function G:finish()
   local s = self.s
   local isNew = s.score > (self.db.best or 0)
   if isNew then self.db.best = s.score end
-  self.msg:SetText(s.won and ((isNew and 'New best! ' or 'You made it! ') .. s.score .. ' points, ' .. s.locks .. ' casts stopped') or ('Down after ' .. floor(s.t) .. ' s - ' .. s.score .. ' points'))
+  self.msg:SetText((isNew and 'New best! ' or s.won and 'You made it! ' or '') .. (s.won and '' or 'Down after ' .. floor(s.t) .. ' s - ') ..
+    s.score .. ' points, ' .. s.locks .. (s.locks == 1 and ' cast stopped' or ' casts stopped'))
   A.sound(s.won and 'win' or 'lose')
   self:refresh()
 end
@@ -248,7 +256,7 @@ A.RegisterGame({
   help = {
     '|cffffd040Stop the enemy casts with your Felhunter\'s Spell Lock.|r Click a caster or press 1-4.',
     ' ',
-    'The casters cast real Warlock spells with their real cast times. A cast that gets through hits you for its real damage (the Forever Warlock Sim\'s standard character, ' .. A.CHARACTER.maxHealth .. ' health); you heal slowly.',
+    'The casters cast real Warlock spells with their real cast times. A cast that gets through hits you for its real damage (Corruption and Immolate: half of their ticks). You have the health of the Forever Warlock Sim\'s standard character, ' .. K.num(A.CHARACTER.maxHealth) .. ', and heal slowly.',
     ' ',
     'Spell Lock comes back after ' .. K.dec(L.COOLDOWN, 1) .. ' s, so pick which cast to stop - a Soul Fire hurts far more than a Searing Pain. The later in the cast you stop it, the more points. Survive ' .. L.FIGHT .. ' s: two casters at first, a third joins at ' .. L.JOIN[3] .. ' s and a fourth at ' .. L.JOIN[4] .. ' s, and they get quicker every 20 s.',
   },

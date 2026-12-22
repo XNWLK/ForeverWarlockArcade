@@ -1,7 +1,7 @@
 -- Guess the DPS: five questions about the Forever Warlock Sim's published results - how much DPS a build does, how much
 -- damage one spell deals in it over the fight, how often it is cast, how much DPS 1% of a stat is worth. Slide to your
--- guess and lock it in; the closer, the more points (out of 100 a question). One round a day (the same for everyone)
--- and practice rounds.
+-- guess and lock it in; the closer, the more points (out of 100 a question). A round asks each of the four kinds once
+-- and one of them twice. One round a day (the same for everyone) and practice rounds.
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
@@ -32,8 +32,8 @@ function Q.pool()
     if r.race == nil or r.race == 'Human' then
       local s = A.SPELLS[r.spell]
       local b = RES.builds[r.build]
-      local icon = s and s.id or (b and b.pet and A.PETS[b.pet] and A.PETS[b.pet].spell)
-      if r.dmg and r.dmg > 0 then table.insert(kinds.dmg.list, { title = r.name, sub = 'in ' .. buildName(r.build) .. ' - its damage over the fight?', icon = icon, value = r.dmg }) end
+      local icon = r.icon or s and s.id or (b and b.pet and A.PETS[b.pet] and A.PETS[b.pet].spell)
+      if r.dmg and r.dmg > 0 then table.insert(kinds.dmg.list, { title = r.name, sub = 'in ' .. buildName(r.build) .. ' - its damage over the fight?', icon = icon, value = r.dmg, new = r.spell == 'pet:brand' }) end
       if r.casts and r.casts >= 1 and s then table.insert(kinds.casts.list, { title = r.name, sub = 'in ' .. buildName(r.build) .. ' - how many casts?', icon = icon, value = r.casts }) end
     end
   end
@@ -70,25 +70,48 @@ function Q.points(kind, guess, value)
   return floor(100 * max(0, 1 - 4 * abs(guess - value) / span) + 0.5)
 end
 local rng = A.Kit.rng
--- a round: five questions, a different kind each time where it can
+local function round(qs, daily) return { qs = qs, at = 1, guesses = {}, points = {}, total = 0, done = false, daily = daily } end
+-- a round: every kind of question once, in any order, then one of the kinds again. No question twice, and no build's
+-- DPS twice either (the same build with another race is nearly the same number: the first answer would give it away)
 function Q.newRound(seed, daily)
   local rand = rng(seed)
   local pool = Q.pool()
-  local qs, used = {}, {}
+  local kinds, qs, used = {}, {}, {}
+  for i, k in ipairs(pool) do kinds[i] = k end
+  for i = #kinds, 2, -1 do local j = rand(i); kinds[i], kinds[j] = kinds[j], kinds[i] end
+  local function once(kind, x) return kind.key == 'dps' and x.title or x end
   for i = 1, Q.ROUND do
-    local kind = pool[((i - 1 + rand(#pool)) % #pool) + 1]
-    local item
-    for try = 1, 20 do
-      item = kind.list[rand(#kind.list)]
-      if not used[item] then break end
-    end
-    used[item] = true
+    local kind = kinds[i] or pool[rand(#pool)]
+    local free = {}
+    for _, x in ipairs(kind.list) do if not used[once(kind, x)] then free[#free + 1] = x end end
+    if #free == 0 then free = kind.list end
+    local item = free[rand(#free)]
+    used[once(kind, item)] = true
     qs[i] = { kind = kind.key, item = item }
   end
-  return { qs = qs, at = 1, guesses = {}, points = {}, total = 0, done = false, daily = daily }
+  return round(qs, daily)
 end
 function Q.kindOf(key) Q.pool(); return Q._kinds[key] end
 function Q.daily(day) return Q.newRound(day * 613 + 17, true) end
+-- the daily as v0.2.37 and older made it (any kinds, no Demonic Brand): a day begun there can be finished after the
+-- update. Only good for that one day: this can go in a later version.
+function Q.daily237(day)
+  local rand = rng(day * 613 + 17)
+  local pool = Q.pool()
+  local lists, qs, used = {}, {}, {}
+  for i, k in ipairs(pool) do lists[i] = {}; for _, x in ipairs(k.list) do if not x.new then table.insert(lists[i], x) end end end
+  for i = 1, Q.ROUND do
+    local n = ((i - 1 + rand(#pool)) % #pool) + 1
+    local item
+    for _ = 1, 20 do
+      item = lists[n][rand(#lists[n])]
+      if not used[item] then break end
+    end
+    used[item] = true
+    qs[i] = { kind = pool[n].key, item = item }
+  end
+  return round(qs, true)
+end
 -- the same five questions with the same answers
 function Q.same(a, b)
   for i = 1, Q.ROUND do
@@ -188,8 +211,9 @@ function G:openDaily()
   local day = A.WarlockleRules.today()
   local d = self.db.daily
   local s = d and d.day == day and d.s
-  -- a day with all five answers in stays as it was; a started one only while it is still today's round (an update can change it)
-  if not (s and (s.done or #s.points >= Q.ROUND or Q.same(s, Q.daily(day)))) then d = { day = day, s = Q.daily(day) }; self.db.daily = d end
+  -- a day with all five answers in stays as it was; a started one only while it is still today's round (an update can
+  -- change it), or the one v0.2.37 had today
+  if not (s and (s.done or #s.points >= Q.ROUND or Q.same(s, Q.daily(day)) or Q.same(s, Q.daily237(day)))) then d = { day = day, s = Q.daily(day) }; self.db.daily = d end
   self.s, self.daily, self.day = d.s, true, day
   self:startQuestion()
 end
@@ -315,11 +339,15 @@ function G:OnKey(key)
 end
 
 A.RegisterGame({
-  key = 'guessdps', name = 'Guess the DPS', order = 17, ready = true, kind = 'cards', icon = A.SPELLS.deathCoil.id,
+  key = 'guessdps', name = 'Guess the DPS', order = 17, ready = true, kind = 'daily', icon = A.SPELLS.deathCoil.id,
   tagline = 'How much DPS does it do? Guess the sim\'s own numbers.',
-  bestLine = function() local b = A.db('guessdps').best; return b and b > 0 and ('Best: ' .. b .. ' points') or 'Play' end,
+  bestLine = function()
+    local d = A.db('guessdps').daily
+    if d and d.day == A.WarlockleRules.today() and d.s and d.s.done then return 'Today: ' .. d.s.total .. (d.s.total == 1 and ' point' or ' points') end
+    return 'New round today'
+  end,
   help = {
-    '|cffffd040Guess the Forever Warlock Sim\'s numbers.|r Five questions: how much DPS a build does, how much damage one spell deals in it over the whole fight, how many times it is cast, how much DPS one more spell power or 1% of a stat is worth.',
+    '|cffffd040Guess the Forever Warlock Sim\'s numbers.|r Five questions: how much DPS a build does, how much damage one spell deals in it over the whole fight, how many times it is cast, how much DPS one more spell power or 1% of a stat is worth. Each kind comes once, and one of them a second time.',
     ' ',
     'Drag the slider - or Left / Right, + and - - and lock your guess in (Enter). Spot on is 100 points; a quarter of the slider away is 0.',
     ' ',
