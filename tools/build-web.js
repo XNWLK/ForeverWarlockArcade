@@ -8,6 +8,7 @@ const ROOT = path.join(__dirname, '..');
 const SRC = path.join(__dirname, 'node_modules', 'fengari', 'src');
 const SPRINTF = path.join(__dirname, 'node_modules', 'sprintf-js', 'src', 'sprintf.js');
 const LICENCE = path.join(__dirname, 'node_modules', 'fengari', 'LICENSE');
+const SPRINTF_LICENCE = path.join(__dirname, 'node_modules', 'sprintf-js', 'LICENSE');
 
 const mods = {};
 fs.readdirSync(SRC).filter(f => f.endsWith('.js')).forEach(f => { mods['./' + f] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
@@ -17,7 +18,9 @@ mods['sprintf-js'] = fs.readFileSync(SPRINTF, 'utf8');
 const STUBS = ['fs', 'tmp', 'readline-sync', 'path', 'os', 'child_process'];
 
 let out = '/* fengari 0.1.5 - https://github.com/fengari-lua/fengari - packed by tools/build-web.js. Do not edit.\n' +
-  (fs.existsSync(LICENCE) ? fs.readFileSync(LICENCE, 'utf8').replace(/\*\//g, '* /') : 'MIT licence') + '*/\n' +
+  (fs.existsSync(LICENCE) ? fs.readFileSync(LICENCE, 'utf8').replace(/\*\//g, '* /') : 'MIT licence') +
+  '\nIt includes sprintf-js - https://github.com/alexei/sprintf.js - under its own license (BSD-3-Clause):\n\n' +
+  fs.readFileSync(SPRINTF_LICENCE, 'utf8').replace(/\*\//g, '* /') + '*/\n' +
   '(function () {\n"use strict";\nvar defs = {}, cache = {}, process = undefined; // always the browser build, also when tested under Node\n' +
   'var stubs = ' + JSON.stringify(STUBS) + ';\n' +
   'function req(name) {\n' +

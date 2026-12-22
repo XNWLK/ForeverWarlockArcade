@@ -1,5 +1,5 @@
 // Packs the addon for the game: dist/WarlockArcade-<version>.zip with one folder, WarlockArcade/, inside (what the
-// AddOns folder and CurseForge expect). Only the files the addon needs: the .toc, the files it lists, the media.
+// AddOns folder and CurseForge expect). Only the files the addon needs: the .toc, the license, the files it lists, the media.
 // Then reads the zip back and checks every file against the original.
 //   node tools/package.js
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
@@ -9,7 +9,7 @@ const version = (/^## Version:\s*(\S+)/m.exec(tocText) || [])[1];
 if (!version) throw new Error('no ## Version in the .toc');
 const listed = tocText.replace(/\r/g, '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => l.replace(/\\/g, '/'));
 const media = fs.readdirSync(path.join(ROOT, ADDON, 'Media')).filter(f => /\.tga$/i.test(f)).map(f => 'Media/' + f);
-const files = [ADDON + '.toc', ...listed, ...media];
+const files = [ADDON + '.toc', 'LICENSE', ...listed, ...media];
 for (const f of files) if (!fs.existsSync(path.join(ROOT, ADDON, f))) throw new Error('missing: ' + f);
 // files in the folder that would not be shipped (a sign something is left out or left over)
 const all = [];

@@ -60,3 +60,16 @@ Or download `WarlockArcade-<version>.zip` from the [releases](https://github.com
 ## How it works
 
 The games are written once, in Lua, as a WoW addon (`WarlockArcade/`). The web page runs those same Lua files with [fengari](https://github.com/fengari-lua/fengari) (a Lua engine for the browser, MIT licence) and a small stand-in for the game's frames, textures, text and mouse (`web/`). Spell icons are Wowhead's (wow.zamimg.com).
+
+## License
+
+Copyright (c) 2026 XNWLK. This project is free software under the GNU General Public License, version 3 (GPL-3.0): you may
+use, change and share it, and a version you share must come under the same license, with its source code. The full text
+is in [LICENSE](LICENSE). It comes without any warranty.
+
+The license covers Xn's own work only. The spell icons, spell and talent names, tooltip text and game data belong to
+Blizzard Entertainment and other owners and are not covered by it. fengari (MIT) and sprintf-js (BSD-3-Clause), both
+packed in `web/fengari.js`, keep their own licenses, which are at the top of that file.
+
+This is a fan project, not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft and Warcraft are
+trademarks of Blizzard Entertainment, Inc.
