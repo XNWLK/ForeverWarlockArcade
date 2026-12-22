@@ -202,8 +202,7 @@ function G:showStart()
   local o = self.overlay
   local s = self.s
   if s and s.over then
-    local isNew = s.streak > (self.db.best or 0)
-    if isNew then self.db.best = s.streak end
+    local isNew = s.streak > self.before
     o.title:SetText('Streak over')
     local r = s.right
     o.body:SetText('|cffffd040' .. s.streak .. (s.streak == 1 and ' right guess' or ' right guesses') .. '|r' .. (isNew and '  |cff60ff60new best!|r' or '') ..
@@ -219,6 +218,7 @@ end
 
 function G:start()
   self.s = H.new()
+  self.before = self.db.best or 0     -- the best streak before this one
   self.overlay:Hide()
   self.wait = nil
   A.sound('open')
@@ -229,6 +229,7 @@ function G:guess(dir)
   local s = self.s
   if not s or s.last or s.over then return end
   local ok = H.guess(s, dir)
+  if ok then self.db.best = max(self.db.best or 0, s.streak) end     -- saved right away: the page can be closed any time
   A.sound(ok and 'coin' or 'lose')
   self.wait = ok and 1.1 or 1.6
   self:refresh()

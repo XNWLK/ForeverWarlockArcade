@@ -2,6 +2,7 @@
 // the move that clears the most. Checks: boards start with no match and a move, a swap without a match is refused and
 // costs nothing, damage is the gems' real numbers, specials get made and go off, no gem is ever lost (64 on the
 // board after every step), bosses fall, games end, no Lua errors.
+// Also: a beaten boss counts for the best right away, also when New game is clicked before the board has settled.
 //   node tools/check-gems.js [games=6]
 const { boot } = require('./host.js');
 const GAMES = +process.argv[2] || 6;
@@ -103,6 +104,32 @@ console.log('specials made: ' + JSON.stringify(specials) + ', set off: ' + fired
 if (!specials.row && !specials.col) fail += 'no line gem was ever made\n';
 if (!fired) fail += 'no special ever went off\n';
 if (!bosses) fail += 'the bot never beat a boss\n';
+host.run(`
+local A = __ADDON_NS
+local M = A.GemsRules
+function GBEST()
+  local g = A.games.gems.obj
+  g.db.best = nil
+  g:newGame()
+  g.s.hp = 1                 -- the first match beats the boss
+  local a, b
+  for i = 1, 40 do
+    a, b = M.findMove(g.s)
+    GCLICK(g, a); GCLICK(g, b)
+    if g.s.level > 1 then break end
+    while g.busy do g:OnUpdate(0.05) end
+  end
+  if g.s.level ~= 2 then return 'no boss beaten' end
+  g.newBtn:Click()
+  if g.db.best ~= 1 then return 'New game lost the beaten boss: best ' .. tostring(g.db.best) end
+  g:OnUpdate(0.05)
+  if g.msg:GetText() ~= '' then return 'the old run\\'s result shows in the new game: ' .. g.msg:GetText() end
+  return 'ok'
+end
+`, '=gbest');
+const gb = String(host.call('GBEST'));
+console.log('best kept: ' + gb);
+if (gb !== 'ok') fail += 'best kept: ' + gb + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

@@ -22,6 +22,17 @@ K.C = {
 
 local floor, format, min, max = math.floor, string.format, math.min, math.max
 
+-- ---- seeded random numbers: r(n) = 1..n, r() = 0..1; the same seed gives the same numbers in the game and on the web.
+-- 16807.0 keeps the product a float: the web's Lua has 32-bit integers that would overflow, the game's numbers are doubles.
+function K.rng(seed)
+  local s = floor(seed) % 2147483646 + 1
+  return function(n)
+    s = (s * 16807.0) % 2147483647
+    if n then return floor(s % n) + 1 end
+    return s / 2147483647
+  end
+end
+
 -- ---- shapes: rounded panels drawn by one sliced texture (see tools/gen-media.js) ----
 -- rr<R>: a filled rounded rectangle, rl<R>_<W>: its outline, shadow: a soft blur reaching 20 past the panel
 function K.shape(parent, layer, name, sub)

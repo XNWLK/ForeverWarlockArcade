@@ -27,10 +27,7 @@ end
 function M.gemDamage(t) return (t == M.TAP or not M.TYPES[t]) and 0 or M.castDamage(M.TYPES[t]) / 3 end   -- Rain of Fire gems (kind 0) deal nothing themselves
 function M.bossHp(level) return floor(6000 * 1.4 ^ (level - 1) / 100 + 0.5) * 100 end
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function M.new(seed)
   local s = { rand = rng(seed or 1), nextId = 0, level = 1, moves = M.MOVES, damage = 0, total = 0, taps = 0, done = false, best = 0 }
   s.hp = M.bossHp(1)
@@ -373,6 +370,7 @@ end
 function G:newGame()
   self.s = M.new(math.random(1, 2000000000))
   self.queue, self.sel_ = {}, nil
+  self.busy, self.result = false, nil   -- also in the middle of a swap: the old run's result is not the new one's
   for id, v in pairs(self.views) do v:Hide(); self.pool[#self.pool + 1] = v; self.views[id] = nil end
   self.pop:clear()
   self:showGrid(self.s.grid, nil, 0.3)
@@ -444,6 +442,8 @@ function G:try(a, b)
     end
     return
   end
+  -- kept before the steps are played: New game, leaving or a reload in the middle must not lose a beaten boss
+  if result then self.db.best = max(self.db.best or 0, s.level - 1) end
   self.queue = steps
   self.result = result
   self.busy = true
@@ -475,11 +475,9 @@ function G:OnUpdate(dt)
     local s = self.s
     if self.result == 'boss' then
       self.msg:SetText(s.won and 'Ragnaros is down - Molten Core cleared!' or ('Boss down! Next: ' .. M.BOSSES[s.level]))
-      self.db.best = max(self.db.best or 0, s.level - 1)
       A.sound(s.won and 'win' or 'levelup')
     elseif self.result == 'over' then
       self.msg:SetText('Out of moves - ' .. K.num(s.total) .. ' damage')
-      self.db.best = max(self.db.best or 0, s.level - 1)
       A.sound('lose')
     end
     self:refreshSide()

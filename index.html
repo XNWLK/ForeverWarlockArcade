@@ -28,8 +28,12 @@
   .wow-tip-row { display: flex; gap: 14px; justify-content: space-between; }
   .wow-tip-row.head { font-size: 14px; margin-bottom: 2px; }
   .wow-tip-row .right { white-space: nowrap; }
-  .wow-error { position: fixed; left: 0; right: 0; bottom: 30px; display: none; padding: 6px 12px; background: #4a0d0d; color: #ffd5d5;
-    font: 12px monospace; z-index: 99999; white-space: pre-wrap; }
+  .wow-bars { position: fixed; left: 0; right: 0; bottom: 28px; z-index: 99999; }
+  .wow-error { display: none; padding: 6px 12px; background: #4a0d0d; color: #ffd5d5; font: 12px monospace; white-space: pre-wrap; }
+  .wow-note { display: none; padding: 8px 12px; background: #2c1d0a; border-top: 1px solid rgba(240, 205, 110, 0.5); color: #ffe9b8;
+    font: 14px/1.4 'Roboto Condensed', 'Arial Narrow', sans-serif; text-align: center; }
+  .wow-note button { margin-left: 12px; padding: 3px 12px; border: 1px solid rgba(240, 205, 110, 0.6); border-radius: 6px; background: #5a4216;
+    color: #fff; font: inherit; cursor: pointer; }
   footer { flex: none; height: 28px; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 16px;
     background: var(--bar); border-top: 1px solid var(--line); white-space: nowrap; overflow-x: auto; letter-spacing: 0.02em; }
   footer a { color: var(--link); text-decoration: none; }

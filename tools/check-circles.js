@@ -2,6 +2,8 @@
 // every slider (cast) to the end - and with mistakes: late clicks, missed circles, letting go early, losing the ball.
 // Checks: a perfect run deals exactly the rotation's damage, mistakes cost damage, the chart stays on the board with
 // no circle on top of the one before it, the keys can be changed (and swap), no Lua errors, no "nil" on screen.
+// Also: letting go just after each cast and clicking the next one is a perfect run; a pause in the middle of a held cast
+// costs nothing and leaves nothing held.
 //   node tools/check-circles.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -114,6 +116,63 @@ const q = String(host.call('CPLAY', 2, 0)).split(' ').map(Number);
 if (Math.abs(q[0] - q[1]) > 0.01) fail += 'a perfect run with keys X,Q dealt ' + q[0] + ' of ' + q[1] + '\n';
 if (String(host.call('CDEFAULTS')) !== 'Z,X') fail += 'defaults\n';
 console.log('keys: changed and swapped, a run with X / Q is perfect too');
+host.run(`
+local A = __ADDON_NS
+local O = A.CircleRules
+function CRELEASER(speed)
+  local g = A.games.circles.obj
+  g.cursorOnBoard = function() return BOTX, BOTY end
+  g.speedIndex = speed; g:play()
+  local s = g.s
+  local i, up = 1, nil
+  while not s.done do
+    local o = s.objs[i]
+    -- 20 ms after the tail the button is up, 40 ms later it is down for the next one
+    -- (60 ms late is a Good, 80%: worse than that and something other than the timing was punished)
+    if up and s.t >= up then g:release('MOUSE'); up = nil end
+    local p = s.objs[i - 1]
+    local at = o and math.max(o.t, p and p.slider and p.t + p.len + 0.06 or 0)
+    if o and not up and s.t >= at then
+      BOTX, BOTY = o.x, o.y; g:press('MOUSE'); up = o.t + math.max(o.len, 0.03) + 0.02; i = i + 1
+    elseif s.active then BOTX, BOTY = O.ball(s.active, s.t) end
+    g:OnUpdate(1 / 240)
+  end
+  return string.format('%.1f %d %d', O.pct(s), s.counts.miss, s.counts.interrupted)
+end
+function CPAUSE()
+  local g = A.games.circles.obj
+  g.s = nil
+  if g:IsLive() then return 'live before a song' end
+  g.cursorOnBoard = function() return BOTX, BOTY end
+  g.speedIndex = 2; g:play()
+  local s = g.s
+  if g:IsLive() ~= true then return 'not live in a song' end
+  local o
+  for _, x in ipairs(s.objs) do if x.slider then o = x; break end; x.judged = 'miss' end
+  while s.t < o.t do g:OnUpdate(1 / 120) end
+  BOTX, BOTY = o.x, o.y
+  g:press('Z')
+  for i = 1, 5 do g:OnUpdate(1 / 120) end
+  if s.active ~= o then return 'no cast held' end
+  for i = 1, 3 do g:OnPause() end
+  if next(g.held) or s.down ~= 0 then return 'something is still held' end
+  BOTX, BOTY = -999, -999                 -- the cursor went to the Paused overlay
+  g:release('Z')
+  g:press('MOUSE'); g:release('MOUSE')    -- and a click there
+  while s.t < o.t + o.len do g:OnUpdate(1 / 120) end
+  if s.counts.interrupted > 0 or not o.finished or math.abs(s.damage - o.dmg) > 0.01 then return 'the pause cost the cast' end
+  s.done = true
+  return g:IsLive() and 'live when over' or 'ok'
+end
+`, '=crelease');
+for (let sp = 1; sp <= 3 && !host.errors.length; sp++) {
+  const [pct, miss, inter] = String(host.call('CRELEASER', sp)).split(' ').map(Number);
+  console.log('speed ' + sp + ', letting go after every cast: ' + pct + '%, ' + miss + ' miss, ' + inter + ' interrupted');
+  if (pct < 80 || miss || inter) fail += 'speed ' + sp + ': letting go after every cast: ' + [pct, miss, inter].join(' ') + '\n';
+}
+const cp = String(host.call('CPAUSE'));
+console.log('paused in a held cast: ' + cp);
+if (cp !== 'ok') fail += 'paused in a held cast: ' + cp + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

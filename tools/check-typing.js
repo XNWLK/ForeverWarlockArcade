@@ -1,6 +1,7 @@
 // Type to Cast: a bot types the falling words (lowest first, a letter every 0.1 s) at every speed; then an idle
 // player (three words reach the ground: the fight ends early), wrong letters, running out of mana (the spell fizzles),
 // and damage-over-time spells being worth less late in the fight. Through the game's own key handler.
+// Also: IsLive.
 //   node tools/check-typing.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -54,6 +55,21 @@ if (!(idle[2] === 0 && idle[4] < 60)) fail += 'idle player: ' + idle.join(' ') +
 const rules = String(host.call('TRULES'));
 console.log('rules: ' + rules);
 if (/BAD/.test(rules)) fail += 'rules: ' + rules + '\n';
+host.run(`
+local A = __ADDON_NS
+function LIVE()
+  local g = A.games.typing.obj
+  g.s = nil
+  if g:IsLive() then return 'live before the start' end
+  g:play(); g:OnPause()
+  if g:IsLive() ~= true then return 'not live while playing' end
+  g.s.done = true
+  return g:IsLive() and 'live when over' or 'ok'
+end
+`, '=live');
+const live = String(host.call('LIVE'));
+console.log('live: ' + live);
+if (live !== 'ok') fail += 'live: ' + live + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

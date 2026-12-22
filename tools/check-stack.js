@@ -2,6 +2,7 @@
 // own keys (turn, move, drop); it must break many rows. Also: every piece turned four times is back where it was, the
 // square turns in place, a turn by the wall kicks off it, rows broken together score the spell's damage x rows x level,
 // a well filled without care ends the game.
+// Also: Space mashed when it ends does not wipe the result; a pause lets go of the held keys; IsLive.
 //   node tools/check-stack.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -115,6 +116,61 @@ for (let i = 1; i <= 2 && !host.errors.length; i++) {
 const rules = String(host.call('TRULES'));
 console.log('rules: ' + rules);
 if (/BAD/.test(rules)) fail += rules + '\n';
+host.run(`
+local A = __ADDON_NS
+local T = A.StackRules
+function DIE(g) g:play(); local s = g.s; local n = 0; while not s.done do n = n + 1; if n > 80 then error('should be over') end; g:OnKey('SPACE'); if g.s ~= s then error('restarted') end end end
+function SPAUSE()
+  local g = A.games.stack.obj
+  g.s = nil
+  if g:IsLive() then return 'live before the start' end
+  g:play()
+  local s = g.s
+  if g:IsLive() ~= true then return 'not live while playing' end
+  s.kind, s.rot, s.row, s.col = 2, 0, 1, 8
+  g:OnKey('LEFT'); g:OnKey('DOWN')
+  for i = 1, 3 do g:OnPause() end
+  local col, row = s.col, s.row
+  for i = 1, 6 do g:OnUpdate(0.05) end
+  if s.col ~= col or s.row > row + 1 then return 'a key is stuck after the pause' end
+  DIE(g)
+  return g:IsLive() and 'live when over' or 'ok'
+end
+`, '=sdie');
+
+// the keys that are mashed when it ends: nothing for about 0.6 s, then they start again; Enter starts at once
+host.run(`
+function MASH(key)
+  local g = __ADDON_NS.games.stack.obj
+  local out = {}
+  for _, k in ipairs({ 'SPACE' }) do
+    DIE(g)
+    local s = g.s
+    local held = 0
+    while held < 0.5 do
+      g:OnKey(k); if g.OnKeyUp then g:OnKeyUp(k) end
+      if g.board:GetScript('OnMouseDown') then g.board:GetScript('OnMouseDown')(g.board, 'LeftButton') end
+      if g.s ~= s then break end
+      g:OnUpdate(0.05); held = held + 0.05
+    end
+    if g.s ~= s then out[#out + 1] = k .. ' wiped the result after ' .. string.format('%.2f', held) .. ' s BAD' end
+    for i = 1, 4 do g:OnUpdate(0.05) end
+    g:OnKey(k)
+    if g.s == s then out[#out + 1] = k .. ' does not start again BAD' end
+  end
+  DIE(g)
+  local s = g.s
+  g:OnKey('ENTER')
+  if g.s == s then out[#out + 1] = 'Enter does not start again at once BAD' end
+  return #out > 0 and table.concat(out, ', ') or 'ok'
+end
+`, '=mash');
+const mash = String(host.call('MASH'));
+console.log('keys mashed at the end: ' + mash);
+if (/BAD/.test(mash)) fail += 'keys mashed at the end: ' + mash + '\n';
+const sp = String(host.call('SPAUSE'));
+console.log('paused with keys held: ' + sp);
+if (sp !== 'ok') fail += 'paused with keys held: ' + sp + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

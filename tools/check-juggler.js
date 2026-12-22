@@ -1,6 +1,7 @@
 // Plays DoT Juggler rounds with a simple bot (refresh whatever runs out soonest, Life Tap when low) through the game's
 // own cast function, frame by frame. Fails on Lua errors, "nil" and raw long decimals on screen (timers show one
 // decimal on purpose, so "15.0" is fine here); reports the DPS.
+// Also: a pause blocks nothing afterwards; IsLive.
 //   node tools/check-juggler.js [rounds=10]
 const { boot } = require('./host.js');
 const ROUNDS = +process.argv[2] || 10;
@@ -43,4 +44,27 @@ const avg = i => out.reduce((a, r) => a + r[i], 0) / out.length;
 console.log(out.length + ' rounds: bot DPS ' + avg(0).toFixed(0) + ' (damage ' + avg(1).toFixed(0) + ', destroyed ' + avg(2).toFixed(1) +
   ', clipped ticks ' + avg(3).toFixed(1) + ', fell off ' + avg(4).toFixed(1) + ', Life Taps ' + avg(5).toFixed(1) + ')');
 if (bad.size) { console.log('FAIL: text the game would not show:\n  ' + [...bad].slice(0, 10).join('\n  ')); process.exit(1); }
+host.run(`
+local A = __ADDON_NS
+function LIVE()
+  local g = A.games.juggler.obj
+  g.s = nil
+  if g:IsLive() then return 'live before the start' end
+  g:start()
+  for i = 1, 10 do g:OnUpdate(0.05) end
+  if g:IsLive() ~= true then return 'not live while playing' end
+  g:OnPause()
+  local casts = g.s.casts
+  g:castOn('baneOfAgony', 1)
+  if g.s.casts ~= casts + 1 then return 'the first cast after a pause does nothing' end
+  g.s.over = true
+  return g:IsLive() and 'live when over' or 'ok'
+end
+`, '=jlive');
+let fail = '';
+const live = String(host.call('LIVE'));
+console.log('live and paused: ' + live);
+if (live !== 'ok') fail += 'live and paused: ' + live + '\n';
+if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
+if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }
 console.log('OK');

@@ -56,7 +56,11 @@
   function start(opts) {
     const stage = document.getElementById('stage');
     const ui = document.createElement('div'); ui.className = 'wow-ui'; stage.appendChild(ui);
-    const errBar = document.createElement('div'); errBar.className = 'wow-error'; document.body.appendChild(errBar);
+    const bars = document.createElement('div'); bars.className = 'wow-bars'; document.body.appendChild(bars);
+    const noteBar = document.createElement('div'); noteBar.className = 'wow-note'; bars.appendChild(noteBar);
+    const noteText = document.createElement('span'); noteBar.appendChild(noteText);
+    const noteBtn = document.createElement('button'); noteBar.appendChild(noteBtn);
+    const errBar = document.createElement('div'); errBar.className = 'wow-error'; bars.appendChild(errBar);
     const tipEl = document.createElement('div'); tipEl.className = 'wow-tip'; ui.appendChild(tipEl);
     const t0 = performance.now();
     let audio = null;
@@ -65,7 +69,8 @@
       measure,
       now: () => (performance.now() - t0) / 1000,
       storage: { get: k => { try { return localStorage.getItem(opts.addon + ':' + k); } catch (e) { return null; } },
-        set: (k, v) => { try { localStorage.setItem(opts.addon + ':' + k, v); } catch (e) { /* private window */ } } },
+        set: (k, v) => { try { localStorage.setItem(opts.addon + ':' + k, v); return true; } catch (e) { return false; } } },   // full, or a private window
+      onSave: saveNote,
       onError: msg => { console.error(msg); errBar.textContent = 'Error: ' + msg.split('\n')[0]; errBar.style.display = 'block'; },
       onChat: t => console.log('[chat] ' + t.replace(/\|c[0-9a-fA-F]{8}|\|r/g, '')),
       sound: id => { if (window.WowSound) { audio = audio || WowSound.init(); if (audio) WowSound.play(audio, id); } },
@@ -73,6 +78,19 @@
       meta: {},
     });
     window.wowHost = host;
+    // one line about the saved progress: something is wrong with it, or another tab has it
+    function saveNote(state) {
+      const text = {
+        other: 'The arcade is open in another tab, and that tab has the newer progress. This one no longer saves: reload to go on here.',
+        failed: 'Your progress cannot be saved: this browser\'s storage is full or blocked for this page.',
+        unreadable: 'Your saved progress could not be read, so the arcade starts empty. The old data is kept in this browser.',
+        locked: 'Your saved progress could not be read, and no copy of it could be made. Nothing is saved, so it stays as it is.',
+      }[state];
+      noteText.textContent = text || '';
+      noteBtn.textContent = state === 'other' ? 'Reload' : 'OK';
+      noteBtn.onclick = () => { if (state === 'other') location.reload(); else noteBar.style.display = 'none'; };
+      noteBar.style.display = text ? 'block' : 'none';
+    }
     let k = 1;
     function fit() {
       const vw = stage.clientWidth || window.innerWidth, vh = stage.clientHeight || window.innerHeight;
@@ -83,6 +101,7 @@
     }
     // ---- drawing ----
     const els = new Map();
+    let drawn = new Set(), drawing = new Set();   // the elements on screen: after the last frame, and in this one
     function el(n) {
       let e = els.get(n.id);
       if (!e) {
@@ -99,8 +118,9 @@
       const needs = n.kind === 'tex' || n.kind === 'font' || n.mouse;
       if (!needs) return;
       const show = n.vis && r && n.ealpha > 0.001 && (n.kind !== 'tex' || n.tex || n.color || n.gradient) && (n.kind !== 'font' || n.text);
-      if (!show) { const e = els.get(n.id); if (e) css(e, 'display', 'none'); return; }
+      if (!show) return;   // render() takes its element off the screen
       const e = el(n);
+      drawing.add(e);
       css(e, 'display', 'block');
       const shape = n.kind === 'tex' && n.tex ? texUrl(n.tex).shape : null;
       const ssc = shape ? host.effScale(n) : 0;
@@ -217,7 +237,11 @@
     }
     function render() {
       host.layout();
-      for (const n of host.nodes.values()) drawNode(n);
+      drawing = new Set();
+      for (const n of host.visible) drawNode(n);
+      for (const e of drawn) if (!drawing.has(e)) css(e, 'display', 'none');
+      drawn = drawing;
+      if (!host.hover && ui.style.cursor) ui.style.cursor = '';   // what the mouse was on got hidden
       drawTip();
     }
     // ---- input ----
@@ -244,6 +268,7 @@
     });
     ui.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') setHover(0); });
     ui.addEventListener('pointerdown', e => {
+      host.setAway(false);
       const p = toUi(e); host.cursor = p;
       const id = host.hitTest(p.x, p.y);
       if (e.pointerType === 'touch') { setHover(id); touchHover = true; }
@@ -260,27 +285,58 @@
       else if (host.hitTest(p.x, p.y) === id) host.script(id, 'OnClick', downBtn);
       if (touchHover) { setHover(0); touchHover = false; }
     });
-    // the browser took the touch over (a scroll, a long press): nothing is pressed any more
-    window.addEventListener('pointercancel', () => {
-      if (downId) host.script(downId, 'OnMouseUp', downBtn);
-      downId = 0; dragging = false;
+    // the browser took the touch over (a scroll, a long press), or the page lost focus: nothing is pressed any more
+    function releaseMouse() {
+      const id = downId; downId = 0;
+      if (id) { host.script(id, 'OnMouseUp', downBtn); if (dragging) host.script(id, 'OnDragStop'); }
+      dragging = false;
       if (touchHover) { setHover(0); touchHover = false; }
-    });
+    }
+    window.addEventListener('pointercancel', releaseMouse);
     ui.addEventListener('contextmenu', e => e.preventDefault());
     ui.addEventListener('wheel', e => {
       const p = toUi(e);
       host.layout();
       let best = null;
-      for (const n of host.nodes.values()) {
-        if (!n.wheel || !n.vis || !n.rect) continue;
+      for (const n of host.visible) {
+        if (!n.wheel || !n.rect) continue;
         const r = n.rect;
         if (p.x >= r.l && p.x <= r.l + r.w && p.y >= r.b && p.y <= r.b + r.h && (!best || n.z > best.z)) best = n;
       }
       if (best) { host.script(best.id, 'OnMouseWheel', e.deltaY < 0 ? 1 : -1); e.preventDefault(); }
     }, { passive: false });
     const mods = e => { host.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }; };
-    window.addEventListener('keydown', e => { mods(e); if (e.repeat) return; const kname = keyName(e); if (kname && host.key(kname, true)) e.preventDefault(); });
-    window.addEventListener('keyup', e => { mods(e); const kname = keyName(e); if (kname) host.key(kname, false); });
+    // The keys that are down, by their place on the keyboard: "1" let go as "!" is still the same key, and what is down
+    // when the page loses focus can be let go for the game (the browser never tells about the release).
+    const held = new Map();
+    const letGo = code => { const name = held.get(code); if (held.delete(code)) host.key(name, false); };
+    function releaseAll() {
+      [...held.keys()].forEach(letGo);
+      host.mods = { shift: false, ctrl: false, alt: false };
+      releaseMouse();
+    }
+    window.addEventListener('keydown', e => {
+      mods(e);
+      host.setAway(false);
+      if (e.repeat) return;
+      // Ctrl+R, Ctrl+F, Alt+Left ... belong to the browser. AltGr counts as Ctrl+Alt on Windows but types a letter.
+      const own = /^(Control|Alt|AltGraph|Shift|Meta)$/.test(e.key), altGr = !!e.getModifierState && e.getModifierState('AltGraph');
+      if ((e.ctrlKey || e.metaKey || e.altKey) && !altGr && !own) return;
+      const kname = keyName(e), code = e.code || e.key;
+      if (!kname) return;
+      letGo(code);
+      held.set(code, kname);
+      if (host.key(kname, true)) e.preventDefault();
+    });
+    window.addEventListener('keyup', e => {
+      mods(e);
+      letGo(e.code || e.key);
+      if (e.key === 'Meta') [...held.keys()].forEach(letGo);   // a Mac reports no release of the other keys while Cmd is down
+    });
+    // hidden tab or lost focus: let go of everything and pause; the first sign of the player being back ends it
+    const goAway = () => { releaseAll(); host.setAway(true); };
+    window.addEventListener('blur', goAway);
+    window.addEventListener('focus', () => { host.setAway(false); host.checkStored(); });
     function audioUnlock() { if (window.WowSound && !audio) audio = WowSound.init(); }
     // ---- start ----
     const v = '?v=' + (opts.version || Date.now());
@@ -317,8 +373,14 @@
           requestAnimationFrame(loop);
           setInterval(() => { if (document.hidden || performance.now() - last > 250) frame(performance.now()); }, 200);
           const save = () => host.save();
-          window.addEventListener('pagehide', save);
-          document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
+          window.addEventListener('pagehide', () => { goAway(); save(); });
+          window.addEventListener('pageshow', () => { if (document.hasFocus()) host.setAway(false); host.checkStored(); });
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') { goAway(); save(); return; }
+            if (document.hasFocus()) host.setAway(false);
+            host.checkStored();
+          });
+          window.addEventListener('storage', e => { if (e.key === opts.addon + ':saved:' + opts.addon) host.checkStored(); });
           setInterval(save, 15000);
           document.body.classList.add('ready');
         }));

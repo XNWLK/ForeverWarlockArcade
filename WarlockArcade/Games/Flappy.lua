@@ -16,10 +16,7 @@ F.PW, F.GAP, F.SPACING = 66, 150, 240
 F.SPEED, F.SPEEDUP = 170, 2.2   -- pixels per second, and more per pillar passed
 F.STEP = 1 / 120
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local rng = A.Kit.rng
 function F.new(seed)
   local s = { rand = rng(seed or 1), y = F.H * 0.55, vy = 0, pillars = {}, score = 0, shards = 0, t = 0, acc = 0, started = false, done = false, events = {}, next = F.W + 80 }
   return s
@@ -79,13 +76,14 @@ end
 local G = {}
 G.__index = G
 local BX, BY = 22, -14
+local GRACE = 0.6      -- seconds after the crash in which the flap keys do nothing, so that the last flap does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
   g.f = CreateFrame('Frame', nil, parent)
   g.f:SetAllPoints()
   g.db = A.db('flappy')
-  g.views = {}
+  g.views, g.pool = {}, {}
   g:build()
   g.f:Hide()
   return g
@@ -156,9 +154,12 @@ function G:build()
   self:play(true)
 end
 
+-- a pillar's frame: one from the pool if there is one (frames are never freed in the game); place() sets all that differs
 function G:pillarView(p)
   local v = self.views[p]
   if v then return v end
+  v = table.remove(self.pool)
+  if v then self.views[p] = v; return v end
   v = CreateFrame('Frame', nil, self.layer)
   v:SetWidth(F.PW)
   v:SetPoint('TOP', self.board, 'TOP'); v:SetPoint('BOTTOM', self.board, 'BOTTOM')
@@ -177,6 +178,7 @@ function G:pillarView(p)
   self.views[p] = v
   return v
 end
+function G:drop(p) local v = self.views[p]; v:Hide(); self.pool[#self.pool + 1] = v; self.views[p] = nil end
 function G:place(v, p)
   local top, bottom = p.mid + F.GAP / 2, p.mid - F.GAP / 2
   v:SetPoint('TOP', self.board, 'TOPLEFT', p.x + F.PW / 2, 0); v:SetPoint('BOTTOM', self.board, 'BOTTOMLEFT', p.x + F.PW / 2, 0)
@@ -192,8 +194,9 @@ function G:place(v, p)
 end
 
 function G:play(quiet)
-  for p, v in pairs(self.views) do v:Hide(); self.views[p] = nil end
+  for p in pairs(self.views) do self:drop(p) end
   self.s = F.new(math.random(1, 2000000000))
+  self.deadT = nil
   self.pop:clear()
   self.idle:SetText('Click, tap or press Space to flap')
   self.idle2:SetText('Best: ' .. (self.db.best or 0))
@@ -219,9 +222,12 @@ function G:refreshSide()
 end
 function G:Show() self.f:Show(); self:refreshSide() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:IsLive() return self.s.started and not self.s.done end   -- the Imp hovers until the first flap
+function G:OnPause() end   -- nothing is held: a flap is one press
 
 function G:OnUpdate(dt)
   self.pop:update(dt)
+  if self.deadT then self.deadT = self.deadT - dt; if self.deadT <= 0 then self.deadT = nil end end
   local s = self.s
   -- embers drift left whatever happens
   for _, m in ipairs(self.motes) do
@@ -238,6 +244,7 @@ function G:OnUpdate(dt)
     elseif e.kind == 'flap' then A.sound('whoosh')
     elseif e.kind == 'crash' or e.kind == 'lava' then
       A.sound('crit')
+      self.deadT = GRACE
       local isNew = s.score > (self.db.best or 0)
       self.db.best = max(self.db.best or 0, s.score)
       self.db.bestShards = max(self.db.bestShards or 0, s.shards)
@@ -257,13 +264,13 @@ function G:OnUpdate(dt)
     self:place(v, p)
     v:Show()
   end
-  for p, v in pairs(self.views) do if not seen[p] then v:Hide(); self.views[p] = nil end end
+  for p in pairs(self.views) do if not seen[p] then self:drop(p) end end
   if changed then self:refreshSide() end
 end
 
 function G:OnKey(key)
   if key == 'SPACE' or key == 'UP' or key == 'W' then
-    if self.s.done then self:play() else self:flap() end
+    if not self.s.done then self:flap() elseif not self.deadT then self:play() end
     return true
   end
   if key == 'ENTER' and self.s.done then self:play(); return true end

@@ -30,10 +30,7 @@ function Y.damage(key, left)
 end
 function Y.letters(name) return (name:upper():gsub('[^%u]', '')) end
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local rng = A.Kit.rng
 function Y.new(speedIndex, seed)
   return { speed = speedIndex, rand = rng(seed or 1), t = 0, nextSpawn = 0.6, words = {}, damage = 0, mana = A.CHARACTER.maxMana,
     lives = Y.LIVES, typed = 0, wrong = 0, cast = 0, combo = 0, maxCombo = 0, curse = false, target = nil, done = false, events = {}, id = 0 }
@@ -256,6 +253,8 @@ end
 
 function G:Show() self.f:Show(); self:refreshSide() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() end   -- nothing is held: every letter is one press
 function G:clearViews() for w, v in pairs(self.views) do v:Hide(); self.pool[#self.pool + 1] = v; self.views[w] = nil end end
 function G:play()
   self:clearViews()

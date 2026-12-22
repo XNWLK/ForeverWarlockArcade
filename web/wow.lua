@@ -25,6 +25,17 @@ local function fireShow(o, shown)
   if o.__children then for _, c in ipairs(o.__children) do if c.__shown and c.__scripts then fireShow(c, shown) end end end
 end
 
+-- the object under the mouse: if it gets hidden it is left (OnLeave) at once, like in the game
+local hovered, call
+local function dropHover()
+  local o = hovered
+  if not o or isVisible(o) then return end
+  hovered = nil
+  N.unhover(o.__id)
+  local s = o.__scripts and o.__scripts.OnLeave
+  if s then call(s, o) end
+end
+
 local Region = {}
 Region.__index = Region
 function Region:GetObjectType() return self.__type end
@@ -32,7 +43,7 @@ function Region:IsObjectType(t) return self.__type == t or (t == 'Frame' and sel
 function Region:GetName() return self.__name end
 function Region:GetParent() return self.__parent end
 function Region:Show() if not self.__shown then local was = isVisible(self.__parent); self.__shown = true; N.shown(self.__id, true); if was then fireShow(self, true) end end end
-function Region:Hide() if self.__shown then local was = isVisible(self); self.__shown = false; N.shown(self.__id, false); if was then fireShow(self, false) end end end
+function Region:Hide() if self.__shown then local was = isVisible(self); self.__shown = false; N.shown(self.__id, false); if was then fireShow(self, false); dropHover() end end end
 function Region:SetShown(v) if v then self:Show() else self:Hide() end end
 function Region:IsShown() return self.__shown end
 function Region:IsVisible() return isVisible(self) end
@@ -204,7 +215,11 @@ function Frame:EnableMouse(v) self.__mouse = v and true or false; N.mouse(self._
 function Frame:IsMouseEnabled() return self.__mouse end
 function Frame:EnableMouseWheel(v) N.wheel(self.__id, v and true or false) end
 function Frame:EnableKeyboard(v) N.keyboard(self.__id, v and true or false) end
-function Frame:SetPropagateKeyboardInput(v) N.propagate(self.__id, v and true or false) end
+-- not allowed in combat, like in the game (which blocks the call): kept as a violation for the checks
+function Frame:SetPropagateKeyboardInput(v)
+  if N.combat() then N.violation('SetPropagateKeyboardInput in combat'); return end
+  N.propagate(self.__id, v and true or false)
+end
 function Frame:SetFrameStrata(s) if not STRATA[s] then error('SetFrameStrata: unknown strata ' .. tostring(s), 2) end; self.__strata = s; N.strata(self.__id, STRATA[s]) end
 function Frame:GetFrameStrata() local o = self; while o do if o.__strata then return o.__strata end; o = o.__parent end; return 'MEDIUM' end
 -- like the game: child frames are kept above their parent when the parent is raised
@@ -238,6 +253,7 @@ function Frame:SetParent(p)
   self.__parent = p
   if p then p.__children = p.__children or {}; p.__children[#p.__children + 1] = self end
   N.parent(self.__id, p and p.__id or 0)
+  dropHover()
 end
 function Frame:SetFixedFrameStrata() end
 function Frame:SetFixedFrameLevel() end
@@ -328,7 +344,7 @@ function IsAltKeyDown() return N.mod('alt') end
 function IsModifierKeyDown() return N.mod('shift') or N.mod('ctrl') or N.mod('alt') end
 function GetLocale() return 'enUS' end
 function GetBuildInfo() return '1.60.1', 'web', 'web', 16001 end
-function InCombatLockdown() return false end
+function InCombatLockdown() return N.combat() end
 function issecretvalue() return false end
 function debugprofilestop() return N.now() * 1000 end
 function PlaySound(kit, channel) N.sound(tostring(kit)); return true end
@@ -379,7 +395,7 @@ C_Item = { GetItemIconByID = function(id) return id and ('item:' .. tostring(id)
 
 -- Called by the page --------------------------------------------------------------------------------------------
 local function handler(err) return tostring(err) .. '\n' .. debug.traceback('', 2) end
-local function call(fn, ...)
+call = function(fn, ...)
   local ok, err = xpcall(fn, handler, ...)
   if not ok then N.err(err) end
 end
@@ -402,8 +418,10 @@ function __webTick(elapsed)
     end
   end
   for i = #due, 1, -1 do local t = due[i]; if t.every then cpcall(t.fn, t) else cpcall(t.fn) end end
+  -- in the order they were made; only the few objects with an OnUpdate are looked at, not every one there is
   local list = {}
-  for id = 1, nextId do local o = scripted[id]; if o and isVisible(o) then list[#list + 1] = o end end
+  for _, o in pairs(scripted) do if isVisible(o) then list[#list + 1] = o end end
+  table.sort(list, function(a, b) return a.__id < b.__id end)
   for _, o in ipairs(list) do local s = o.__scripts and o.__scripts.OnUpdate; if s then call(s, o, elapsed) end end
 end
 -- mouse and keys, from the page: the object id, the script, its arguments
@@ -416,26 +434,35 @@ function __webScript(id, name, a, b)
     call(o.__click, o, a, false)
     return true
   end
+  if name == 'OnEnter' then hovered = o elseif name == 'OnLeave' and hovered == o then hovered = nil end
   local s = o.__scripts and o.__scripts[name]
   if s then call(s, o, a, b); return true end
   return false
 end
 function __webVisible(id) local o = objects[id]; return o ~= nil and isVisible(o) end
 function __webIsButton(id) local o = objects[id]; return o ~= nil and o.__type == 'Button' end
--- Saved variables: written as Lua and read back with load()
+-- Saved variables: written as Lua and read back with load(). The keys are sorted, so the same data always gives the
+-- same text (the page only saves when the text changed). NaN and the infinities have no Lua spelling: nil.
+local function keyOrder(a, b)
+  if type(a) ~= type(b) then return type(a) == 'number' end
+  return a < b
+end
+local function finite(v) return v == v and v ~= math.huge and v ~= -math.huge end
 local function ser(v, ind)
   local t = type(v)
+  if t == 'number' and not finite(v) then return 'nil' end
   if t == 'number' then return string.format('%.17g', v) end
   if t == 'string' then return string.format('%q', v) end
   if t == 'boolean' then return tostring(v) end
   if t ~= 'table' then return 'nil' end
   local out, ind2 = { '{\n' }, ind .. ' '
+  local keys = {}
   for k, x in pairs(v) do
     local tk = type(k)
-    if (tk == 'string' or tk == 'number') and type(x) ~= 'function' then
-      out[#out + 1] = ind2 .. '[' .. ser(k, ind2) .. '] = ' .. ser(x, ind2) .. ',\n'
-    end
+    if (tk == 'string' or tk == 'number' and finite(k)) and type(x) ~= 'function' then keys[#keys + 1] = k end
   end
+  table.sort(keys, keyOrder)
+  for _, k in ipairs(keys) do out[#out + 1] = ind2 .. '[' .. ser(k, ind2) .. '] = ' .. ser(v[k], ind2) .. ',\n' end
   out[#out + 1] = ind .. '}'
   return table.concat(out)
 end
@@ -444,7 +471,9 @@ function __webSave(names)
   for name in string.gmatch(names, '[^,%s]+') do out[#out + 1] = name .. ' = ' .. ser(_G[name], '') end
   return table.concat(out, '\n')
 end
+-- returns whether the text could be read
 function __webLoadSaved(src)
-  local f = load(src, '=saved variables')
-  if f then pcall(f) end
+  local f = load(src, '=saved variables', 't')
+  if not f then return false end
+  return (pcall(f))
 end

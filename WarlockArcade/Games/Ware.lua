@@ -14,6 +14,8 @@ local SHADOW_TRANCE = 17941
 
 -- each micro-game: title, length in seconds at speed 1, setup(g, m), and update / click / key handlers.
 -- m.result = 'win' or 'lose' ends it early; when the time runs out it is a loss unless m.winOnTimeout.
+-- least: the shortest it ever gets, however fast the game is - what a quick player needs to see it, decide and click.
+-- setup may give itself more (m.limit).
 local MICRO = {}
 local ORDER = {}
 local function micro(def) MICRO[def.key] = def; ORDER[#ORDER + 1] = def.key end
@@ -25,7 +27,7 @@ local function iconButton(g, parent, size, spellId)
   return b
 end
 
-micro({ key = 'tap', title = 'Life Tap!', time = 3,
+micro({ key = 'tap', title = 'Life Tap!', time = 3, least = 1.2,
   setup = function(g, m)
     local pool = { 'shadowBolt', 'corruption', 'immolate', 'baneOfAgony', 'searingPain', 'drainLife', 'deathCoil', 'conflagrate', 'shadowburn', 'soulFire', 'rainOfFire', 'hellfire' }
     K.shuffle(pool)
@@ -43,9 +45,10 @@ micro({ key = 'tap', title = 'Life Tap!', time = 3,
   click = function(g, m, b) m.result = b.key == 'lifeTap' and 'win' or 'lose' end,
 })
 
-micro({ key = 'queue', title = 'Queue it!', time = 4.5, setup = function(g, m)
-    m.cast = A.CAST.shadowBolt.cast / g.speed ^ 0.5
+micro({ key = 'queue', title = 'Queue it!', time = 4.5, least = 1, setup = function(g, m)
+    m.cast = max(0.9, A.CAST.shadowBolt.cast / g.speed ^ 0.5)   -- never so quick that the green part comes before you can react
     m.window = 0.4
+    m.limit = max(m.limit, m.cast + 0.1)   -- the whole green part fits in the round
     m.t0 = 0
     if not m.bar then
       m.barBg = K.rect(m.f, 'BORDER', { 0, 0, 0 }, 0.85, 1); m.barBg:SetSize(500, 30); m.barBg:SetPoint('CENTER', 0, -10)
@@ -72,24 +75,24 @@ micro({ key = 'queue', title = 'Queue it!', time = 4.5, setup = function(g, m)
   onKey = function(g, m, key) if key == 'SPACE' or key == 'ENTER' then MICRO.queue.click(g, m); return true end end,
 })
 
-micro({ key = 'proc', title = 'Catch the proc!', time = 3.5, setup = function(g, m)
+micro({ key = 'proc', title = 'Catch the proc!', time = 3.5, least = 1.6, setup = function(g, m)
     if not m.btn then m.btn = iconButton(g, m.f, 56, SHADOW_TRANCE) end
     m.btn:Hide()
-    m.at = 0.4 + random() * 1.3
-    m.life = 1.1 / g.speed ^ 0.6
+    m.life = max(0.65, 1.1 / g.speed ^ 0.6)
+    m.at = 0.4 + random() * min(1.3, m.limit - m.life - 0.5)   -- early enough to stay its whole life (0.1 s to spare)
     g:say('Shadow Trance will flash somewhere - click it')
   end,
   update = function(g, m)
     if not m.shown and m.t >= m.at then
-      m.shown = true
+      m.shown, m.gone = true, m.t + m.life
       m.btn:ClearAllPoints(); m.btn:SetPoint('CENTER', m.f, 'BOTTOMLEFT', 60 + random() * (SW - 120), 60 + random() * (SH - 150)); m.btn:Show()
     end
-    if m.shown and m.t > m.at + m.life and not m.result then m.result = 'lose'; m.btn:Hide(); g:say('It faded') end
+    if m.shown and m.t > m.gone and not m.result then m.result = 'lose'; m.btn:Hide(); g:say('It faded') end
   end,
   click = function(g, m) if m.shown then m.result = 'win' end end,
 })
 
-micro({ key = 'refresh', title = 'Refresh!', time = 3.5, setup = function(g, m)
+micro({ key = 'refresh', title = 'Refresh!', time = 3.5, least = 1.2, setup = function(g, m)
     local keys = { 'corruption', 'baneOfAgony', 'immolate' }
     m.parts = m.parts or {}
     local lows = {}
@@ -132,7 +135,7 @@ local QUESTIONS = {
   { text = 'Click the spell that hits hardest in one cast', best = function(k) local c = A.CAST[k]; return (c.direct or 0) + (c.tick and c.tick * c.ticks or 0) end },
   { text = 'Click the spell that costs the most mana', best = function(k) return A.CAST[k].cost end },
 }
-micro({ key = 'pick', title = 'Pick it!', time = 4, setup = function(g, m)
+micro({ key = 'pick', title = 'Pick it!', time = 4, least = 1.6, setup = function(g, m)
     local all = {}
     for k in pairs(A.CAST) do all[#all + 1] = k end
     table.sort(all)
@@ -178,8 +181,8 @@ micro({ key = 'pick', title = 'Pick it!', time = 4, setup = function(g, m)
   end,
 })
 
-micro({ key = 'drain', title = 'Drain Soul!', time = 3.5, setup = function(g, m)
-    m.need = 6 + floor(g.speed * 2)
+micro({ key = 'drain', title = 'Drain Soul!', time = 3.5, least = 1.5, setup = function(g, m)
+    m.need = min(6 + floor(g.speed * 2), floor((m.limit - 0.3) * 6))   -- at most 6 clicks a second, after a moment to see it
     m.hits = 0
     if not m.btn then
       m.btn = iconButton(g, m.f, 110, A.SPELLS.drainSoul.id)
@@ -193,7 +196,7 @@ micro({ key = 'drain', title = 'Drain Soul!', time = 3.5, setup = function(g, m)
   click = function(g, m) m.hits = m.hits + 1; A.sound('select'); if m.hits >= m.need then m.result = 'win' end end,
 })
 
-micro({ key = 'bomb', title = 'Living Bomb!', time = 3, setup = function(g, m)
+micro({ key = 'bomb', title = 'Living Bomb!', time = 3, least = 1, setup = function(g, m)
     if not m.me then
       m.spots = {}
       for i = 1, 3 do
@@ -290,6 +293,7 @@ end
 function G:start()
   self.overlay:Hide()
   self.cleared, self.lifeLeft, self.speed = 0, LIVES, 1
+  self.bestBefore = self.db.best or 0   -- "new best!" at the end is against this: the best is saved as the run goes
   self.bag = {}
   A.sound('open')
   self:nextMicro()
@@ -326,12 +330,13 @@ function G:Show()
   self:refresh()
 end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:IsLive() return self.phase ~= nil and self.phase ~= 'over' end
+function G:OnPause() end   -- nothing is held: everything here is one click or press
 
 function G:showStart()
   local o = self.overlay
   if self.phase == 'over' then
-    local isNew = self.cleared > (self.db.best or 0)
-    if isNew then self.db.best = self.cleared end
+    local isNew = self.cleared > (self.bestBefore or 0)
     o.title:SetText('Out of soul shards')
     o.body:SetText('|cffffd040' .. self.cleared .. ' micro-games cleared|r' .. (isNew and '  |cff60ff60new best!|r' or '') .. '|n|nTop speed: ' .. K.dec(self.speed, 2) .. 'x')
     o.go:SetLabel('Again')
@@ -354,6 +359,7 @@ function G:finish(won)
   A.sound(won and 'coin' or 'lose')
   if won then
     self.cleared = self.cleared + 1
+    self.db.best = max(self.db.best or 0, self.cleared)
     if self.cleared % 4 == 0 then self.speed = self.speed * 1.15; self:say('Faster!') end
   else
     self.lifeLeft = self.lifeLeft - 1
@@ -377,7 +383,7 @@ function G:OnUpdate(dt)
       self.big:Hide()
       self.big:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
       self.phase = 'play'
-      m.limit = m.def.time / self.speed
+      m.limit = max(m.def.least, m.def.time / self.speed)
       m.f:Show()
       m.def.setup(self, m)
     end

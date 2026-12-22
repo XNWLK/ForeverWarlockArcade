@@ -101,11 +101,32 @@ local function award(s, n, q)
     s.events[#s.events + 1] = { kind = q, lane = n.lane }
   end
 end
+-- a held cast reaches its end: the damage lands
+local function finish(s, lane, n)
+  s.held[lane] = nil
+  s.damage = s.damage + (n.pending or 0); n.pending = nil; n.finished = true
+  s.events[#s.events + 1] = { kind = 'cast', lane = lane, dmg = n.dmg }
+end
+-- a cast that started by itself because the key was still down (a chain), let go right at its start: the player only let
+-- go of the cast before it. Taken back as if it had never started, so that a fresh press can hit it.
+local function takeBack(s, lane, n)
+  s.held[lane] = nil
+  n.judged, n.pending, n.chained = nil, nil, nil
+  s.counts.perfect = s.counts.perfect - 1
+  if s.maxCombo == s.combo then s.maxCombo = n.maxBefore end
+  s.combo = max(0, s.combo - 1)
+  s.events[#s.events + 1] = { kind = 'back', lane = lane }
+end
 -- a lane (1-4, or 0 for Life Tap) pressed / let go
 function T.press(s, lane)
   if s.done then return end
+  local h = s.held[lane]
+  if h and h.free then
+    -- a cast a pause freed: the player takes it up again, or it is about done and the press is for the next one
+    if h.t + h.len - s.t > T.GOOD then h.again = true; return end
+    finish(s, lane, h)
   -- a cast still held in this lane: done if it was about to end, interrupted if not
-  if s.held[lane] then T.release(s, lane) end
+  elseif h then T.release(s, lane) end
   local best, bestD
   for _, n in ipairs(s.notes) do
     if not n.judged and n.lane == lane then
@@ -121,19 +142,21 @@ end
 function T.release(s, lane)
   local n = s.held[lane]
   if not n then return end
-  s.held[lane] = nil
+  if n.free then n.again = nil; return end
+  if n.chained and s.t - n.t <= T.GOOD then takeBack(s, lane, n); return end
   local left = n.t + n.len - s.t
   if left > T.GOOD then
+    s.held[lane] = nil
     n.interrupted = true
     s.counts.interrupted = s.counts.interrupted + 1
     s.combo = 0
     n.pending = nil
     s.events[#s.events + 1] = { kind = 'interrupted', lane = lane }
-  else
-    s.damage = s.damage + (n.pending or 0); n.pending = nil; n.finished = true
-    s.events[#s.events + 1] = { kind = 'cast', lane = lane, dmg = n.dmg }
-  end
+  else finish(s, lane, n) end
 end
+-- play is interrupted (a pause): every key counts as let go. That must not cost the player a cast, so the casts being
+-- held go on by themselves to their end (nothing chains on to them: the next cast needs a press).
+function T.pause(s) for _, n in pairs(s.held) do n.free, n.again = true, nil end end
 function T.update(s, dt)
   if s.done then return end
   s.t = s.t + dt
@@ -145,11 +168,15 @@ function T.update(s, dt)
   -- and it starts too (a chain of Shadow Bolts is one long hold)
   for lane, n in pairs(s.held) do
     if s.t >= n.t + n.len then
-      s.held[lane] = nil; s.damage = s.damage + (n.pending or 0); n.pending = nil; n.finished = true
-      s.events[#s.events + 1] = { kind = 'cast', lane = lane, dmg = n.dmg }
-      for _, m in ipairs(s.notes) do
-        if not m.judged and m.lane == lane and m.hold and abs(m.t - (n.t + n.len)) <= T.GOOD then award(s, m, 'perfect'); s.held[lane] = m; break end
-        if m.t > n.t + n.len + T.GOOD then break end
+      finish(s, lane, n)
+      if not n.free or n.again then
+        for _, m in ipairs(s.notes) do
+          if not m.judged and m.lane == lane and m.hold and abs(m.t - (n.t + n.len)) <= T.GOOD then
+            m.chained, m.maxBefore = true, s.maxCombo
+            award(s, m, 'perfect'); s.held[lane] = m; break
+          end
+          if m.t > n.t + n.len + T.GOOD then break end
+        end
       end
     end
   end
@@ -367,8 +394,9 @@ function G:refreshSide()
 end
 
 function G:Show() self.f:Show(); self:refreshSide() end
-function G:Hide() self.f:Hide(); GameTooltip:Hide(); if self.keysPanel then self:closeKeys() end end
-function G:OnPause() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause(); if self.keysPanel then self:closeKeys() end end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() if self.s then T.pause(self.s) end end
 
 function G:play()
   if self.keysPanel:IsShown() then self:closeKeys() end

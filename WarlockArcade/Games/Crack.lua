@@ -11,16 +11,15 @@ A.CrackRules = X
 X.SPELLS = { 'shadowBolt', 'immolate', 'corruption', 'baneOfAgony', 'lifeTap', 'soulFire' }
 X.LEN, X.TRIES = 4, 8
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function X.new(seed, daily)
   local rand = rng(seed)
   local code = {}
   for i = 1, X.LEN do code[i] = rand(#X.SPELLS) end
   return { code = code, tries = {}, done = false, won = false, daily = daily }
 end
+function X.daily(day) return X.new(day * 977 + 5, true) end
+function X.same(a, b) for i = 1, X.LEN do if a.code[i] ~= b.code[i] then return false end end; return true end
 -- gold: right spell, right slot; silver: right spell, other slot (each spell of the code counted once)
 function X.score(code, guess)
   local gold, silver = 0, 0
@@ -124,7 +123,8 @@ end
 function G:openDaily()
   local day = A.WarlockleRules.today()
   local d = self.db.daily
-  if not (d and d.day == day and d.s) then d = { day = day, s = X.new(day * 977 + 5, true) }; self.db.daily = d end
+  -- a finished day stays as it was; a started one only while it is still today's opener (an update can change it)
+  if not (d and d.day == day and d.s and (d.s.done or X.same(d.s, X.daily(day)))) then d = { day = day, s = X.daily(day) }; self.db.daily = d end
   self.s, self.daily, self.day = d.s, true, day
   self.cur = {}
   self:refresh()
@@ -135,8 +135,9 @@ function G:openPractice()
   A.sound('flip')
   self:refresh()
 end
-function G:Show() self.f:Show(); if not self.s then self:openDaily() else self:refresh() end end
+function G:Show() self.f:Show(); if not self.s or A.WarlockleRules.stale(self) then self:openDaily() else self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:OnUpdate() A.WarlockleRules.follow(self) end
 
 function G:add(i)
   if self.s.done or #self.cur >= X.LEN then return end
@@ -164,9 +165,10 @@ end
 function G:record()
   local db, s = self.db, self.s
   if db.lastDay == self.day then return end
+  local kept = db.lastDay == self.day - 1     -- a skipped day ends the streak
   db.lastDay = self.day
   db.played = (db.played or 0) + 1
-  if s.won then db.won = (db.won or 0) + 1; db.streak = (db.streak or 0) + 1; db.bestStreak = max(db.bestStreak or 0, db.streak); db.best = min(db.best or 99, #s.tries)
+  if s.won then db.won = (db.won or 0) + 1; db.streak = kept and (db.streak or 0) + 1 or 1; db.bestStreak = max(db.bestStreak or 0, db.streak); db.best = min(db.best or 99, #s.tries)
   else db.streak = 0 end
 end
 
@@ -200,7 +202,7 @@ function G:refresh()
   if s.done then self.msg:SetText(s.won and ('Cracked in ' .. #s.tries .. '!') or 'Out of tries - the opener was:')
   else self.msg:SetText((X.TRIES - #s.tries) .. ' tries left') end
   local db = self.db
-  self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', cracked ' .. (db.won or 0) .. ', streak ' .. (db.streak or 0) .. (db.best and (', best ' .. db.best .. ' tries') or '')) or 'Practice openers do not count for the streak')
+  self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', cracked ' .. (db.won or 0) .. ', streak ' .. A.WarlockleRules.streak(db.streak, db.lastDay) .. (db.best and (', best ' .. db.best .. ' tries') or '')) or 'Practice openers do not count for the streak')
 end
 
 function G:OnKey(key)

@@ -307,8 +307,7 @@ function G:showOverlay(kind)
     o.body:SetText('All soul shards collected.|nBolts left: ' .. s.balls .. ' (+' .. K.num(s.balls * P.VALUE.orange) .. ')|n|nDamage so far: |cffffd040' .. K.num(s.score) .. '|r')
     o.go:SetLabel('Next level')
   else
-    local isNew = s.score > (self.db.best or 0)
-    if isNew then self.db.best = s.score end
+    local isNew = s.score > self.before
     o.title:SetText('Out of Shadow Bolts')
     o.body:SetText('Soul shards left: ' .. (s.orangeTotal - s.orangeHit) .. '|nReached level ' .. s.level .. '|n|nDamage: |cffffd040' .. K.num(s.score) .. '|r' .. (isNew and '  |cff60ff60new best!|r' or ''))
     o.go:SetLabel('Again')
@@ -319,7 +318,7 @@ function G:overlayGo()
   local kind = self.overlayKind
   self.overlay:Hide()
   if kind == 'cleared' then P.newLevel(self.s)
-  else self.s = P.new() end
+  else self.s = P.new(); self.before = self.db.best or 0 end     -- the best damage before this run
   self.pop:clear()
   A.sound('open')
   self:drawPegs()
@@ -353,6 +352,7 @@ function G:OnUpdate(dt)
   local changed = false
   for _, e in ipairs(s.events) do
     changed = true
+    if e.kind == 'shotEnd' and s.score > 0 then self.db.best = max(self.db.best or 0, s.score) end     -- saved after every shot
     if e.kind == 'hit' then
       self.pop:show(K.num(e.value), e.peg.x, e.peg.y + 14, COLOR[e.peg.kind], e.peg.kind == 'orange' and 15 or 12, 0.7)
       if e.peg.kind == 'orange' then A.sound('select') end

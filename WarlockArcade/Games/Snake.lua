@@ -11,10 +11,7 @@ A.SnakeRules = S
 S.W, S.H = 24, 18
 S.DIRS = { UP = { 0, -1 }, DOWN = { 0, 1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 } }
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function S.new(seed)
   local s = { rand = rng(seed or 1), body = { { 6, 9 }, { 5, 9 }, { 4, 9 } }, dir = { 1, 0 }, queue = {}, grow = 0, score = 0, souls = 0,
     acc = 0, done = false, events = {}, t = 0 }
@@ -77,6 +74,7 @@ end
 local G = {}
 G.__index = G
 local CS = 24
+local GRACE = 0.6      -- seconds after the end in which the steering keys do nothing, so that the last turn does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -147,6 +145,7 @@ end
 function G:cell(x, y) return 8 + (x - 0.5) * CS, -8 - (y - 0.5) * CS end
 function G:play()
   self.s = S.new(math.random(1, 2000000000))
+  self.deadT = nil
   self.pop:clear()
   self.idle:SetText(''); self.idle2:SetText('')
   A.sound('go')
@@ -159,6 +158,8 @@ function G:steer(d)
 end
 function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Drain the souls'); self.idle2:SetText('Press Start, Enter or an arrow key') end; self:refresh() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() end   -- nothing is held: a turn is one press
 
 function G:draw()
   local s = self.s
@@ -197,6 +198,7 @@ end
 
 function G:OnUpdate(dt)
   self.pop:update(dt)
+  if self.deadT then self.deadT = self.deadT - dt; if self.deadT <= 0 then self.deadT = nil end end
   local s = self.s
   if not s or s.done then return end
   S.update(s, dt)
@@ -206,6 +208,7 @@ function G:OnUpdate(dt)
     elseif e.kind == 'shard' then local x, y = self:cell(e.x, e.y); self.pop:show('+5 soul shard', x, S.H * CS + 16 + y, C.gold, 15, 0.8); A.sound('coin'); changed = true
     else
       A.sound('crit'); A.sound('lose')
+      self.deadT = GRACE
       local isNew = s.score > (self.db.best or 0)
       if isNew then self.db.best = s.score end
       self.idle:SetText((e.kind == 'wall' and 'Into the wall! ' or 'The beam bit itself! ') .. s.score .. ' souls')
@@ -220,6 +223,7 @@ end
 local KEYMAP = { UP = 'UP', DOWN = 'DOWN', LEFT = 'LEFT', RIGHT = 'RIGHT', W = 'UP', S = 'DOWN', A = 'LEFT', D = 'RIGHT' }
 function G:OnKey(key)
   local d = KEYMAP[key]
+  if self.deadT and (d or key == 'SPACE') then return true end
   if d then
     if not self.s or self.s.done then self:play() end
     self:steer(d)

@@ -1,6 +1,7 @@
 // Spell Lock!: a bot that always stops the most dangerous cast (late in it, when Spell Lock is ready) survives the fight;
 // a player who does nothing goes down; locking with Spell Lock on cooldown does nothing; a lock late in a cast is worth
 // more than an early one; casts that get through hit for the spell's real damage. Through the game's key handler.
+// Also: IsLive.
 //   node tools/check-spelllock.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -61,6 +62,21 @@ if (idle[0] !== 'false') fail += 'a player who does nothing survived\n';
 const rules = String(host.call('LRULES'));
 console.log('rules: ' + rules);
 if (/BAD/.test(rules)) fail += rules + '\n';
+host.run(`
+local A = __ADDON_NS
+function LIVE()
+  local g = A.games.spelllock.obj
+  g.s = nil
+  if g:IsLive() then return 'live before the start' end
+  g:play(); g:OnPause()
+  if g:IsLive() ~= true then return 'not live while playing' end
+  g.s.done = true
+  return g:IsLive() and 'live when over' or 'ok'
+end
+`, '=live');
+const live = String(host.call('LIVE'));
+console.log('live: ' + live);
+if (live !== 'ok') fail += 'live: ' + live + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

@@ -16,6 +16,26 @@ W.TREE_ORDER = { 'affliction', 'demonology', 'destruction' }
 
 function W.today() return floor(GetServerTime() / 86400) end
 function W.number(day) return day - W.FIRST_DAY + 1 end
+-- a streak as it stands today: 0 once a whole day went by without a win (every daily game shows its streak with this)
+function W.streak(n, last) return last and last >= W.today() - 1 and n or 0 end
+-- a daily left open past the change of day gives way to today's puzzle: when its game is opened again (W.stale), and while
+-- it stays on screen (W.follow, every frame): a finished one after a minute or when the player comes back to the page or
+-- window, a started one only after 10 minutes away, so nobody loses a puzzle in the middle of it. Practice always stays.
+function W.stale(g)
+  local s = g.s
+  if g.daily == false or not s or s.daily == false then return false end
+  return (g.day or s.day) ~= W.today()
+end
+function W.follow(g)
+  local now = GetTime()
+  local away = now - (g.seenAt or now)       -- OnUpdate stands still while the page or window is hidden
+  g.seenAt = now
+  if not W.stale(g) then g.staleAt = nil; return end
+  if g.s.done then
+    g.staleAt = g.staleAt or now             -- the minute starts when it is finished, so the result can be read
+    if away > 2 or now - g.staleAt > 60 then g.staleAt = nil; g:openDaily() end
+  elseif away > 600 then g:openDaily() end
+end
 -- walks through every talent once before repeating (37 shares no factor with the talent count)
 function W.targetOf(day)
   local list = A.TALENT_ORDER
@@ -168,28 +188,33 @@ function G:refresh()
       for _, c in ipairs(cells) do paintCell(c, 'none', '', '') end
       cells[1].icon:Hide()
     else
-      local t, cmp = A.TALENTS[key], W.compare(key, s.target)
-      cells[1].icon:Show(); cells[1].icon:SetTexture(K.spellTexture(t.spell))
-      paintCell(cells[1], key == s.target and 'same' or 'none', t.name, '')
-      paintCell(cells[2], cmp.tree, W.TREE_NAME[t.tree]:sub(1, 5) .. (W.TREE_NAME[t.tree]:len() > 5 and '.' or ''), '')
-      local function arrow(field, state) if state == 'same' then return '' end; return (state == 'more' or state == 'nearMore') and MORE[field] or LESS[field] end
-      paintCell(cells[3], cmp.row, tostring(t.row + 1), arrow('row', cmp.row))
-      paintCell(cells[4], cmp.col, tostring(t.col + 1), arrow('col', cmp.col))
-      paintCell(cells[5], cmp.ranks, tostring(t.ranks), arrow('ranks', cmp.ranks))
-      paintCell(cells[6], cmp.req, t.req and 'Yes' or 'No', '')
+      -- (a talent of an older save can be gone from the data: then the row has no comparison)
+      local t = A.TALENTS[key]
+      local cmp = t and A.TALENTS[s.target] and W.compare(key, s.target)
+      cells[1].icon:Show(); cells[1].icon:SetTexture(K.spellTexture(t and t.spell))
+      paintCell(cells[1], key == s.target and 'same' or 'none', t and t.name or 'An old talent', '')
+      if not cmp then for i = 2, #cells do paintCell(cells[i], 'none', '', '') end
+      else
+        paintCell(cells[2], cmp.tree, W.TREE_NAME[t.tree]:sub(1, 5) .. (W.TREE_NAME[t.tree]:len() > 5 and '.' or ''), '')
+        local function arrow(field, state) if state == 'same' then return '' end; return (state == 'more' or state == 'nearMore') and MORE[field] or LESS[field] end
+        paintCell(cells[3], cmp.row, tostring(t.row + 1), arrow('row', cmp.row))
+        paintCell(cells[4], cmp.col, tostring(t.col + 1), arrow('col', cmp.col))
+        paintCell(cells[5], cmp.ranks, tostring(t.ranks), arrow('ranks', cmp.ranks))
+        paintCell(cells[6], cmp.req, t.req and 'Yes' or 'No', '')
+      end
     end
   end
   local misses = s and #s.guesses - (s.won and 1 or 0) or 0
   if s and (misses >= W.HINT_AFTER or s.done) then
     self.hintTitle:SetText(s.done and 'The talent says:' or 'Hint - the talent says:')
-    self.hint:SetText(s.done and (A.TALENTS[s.target].text or '') or W.hint(s.target))
+    self.hint:SetText(s.done and (A.TALENTS[s.target] and A.TALENTS[s.target].text or '') or W.hint(s.target))
   else
     self.hintTitle:SetText('Hint')
     self.hint:SetText('After ' .. W.HINT_AFTER .. ' misses you get the talent\'s own text, its name hidden.')
   end
   if s and s.done then
     local t = A.TALENTS[s.target]
-    self.msg:SetText(s.won and ('Got it in ' .. #s.guesses .. '!') or ('It was ' .. t.name))
+    self.msg:SetText(s.won and ('Got it in ' .. #s.guesses .. '!') or t and ('It was ' .. t.name) or 'Today\'s talent is done')
     self.msg:SetTextColor(s.won and C.good[1] or C.bad[1], s.won and C.good[2] or C.bad[2], s.won and C.good[3] or C.bad[3])
     if s.daily then
       local left = 86400 - (GetServerTime() % 86400)
@@ -201,14 +226,14 @@ function G:refresh()
     self.msg2:SetText('')
   end
   local st = self.db.stats or {}
-  self.stats:SetText('Daily: played ' .. (st.played or 0) .. ', solved ' .. (st.won or 0) .. ', streak ' .. (st.streak or 0) .. ', best streak ' .. (st.best or 0))
+  self.stats:SetText('Daily: played ' .. (st.played or 0) .. ', solved ' .. (st.won or 0) .. ', streak ' .. W.streak(st.streak, st.lastWon) .. ', best streak ' .. (st.best or 0))
 end
 
 function G:openDaily()
   local day = W.today()
   local d = self.db.daily
-  if not d or d.day ~= day then d = W.new(W.targetOf(day), true); d.day = day; self.db.daily = d end
-  d.target = W.targetOf(day)    -- the talent list may have changed since it was saved
+  -- a finished day stays as it was; a started one only while it is still today's talent (the talent list can change)
+  if not (d and d.day == day and (d.done or d.target == W.targetOf(day))) then d = W.new(W.targetOf(day), true); d.day = day; self.db.daily = d end
   self.s = d
   self:refresh()
 end
@@ -251,9 +276,9 @@ function G:guess(key)
   self:refresh()
 end
 
-function G:Show() self.f:Show(); if not self.s then self:openDaily() else self:refresh() end end
+function G:Show() self.f:Show(); if not self.s or W.stale(self) then self:openDaily() else self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
-function G:OnUpdate() end
+function G:OnUpdate() W.follow(self) end
 
 A.RegisterGame({
   key = 'warlockle', name = 'Warlockle', order = 4, ready = true, icon = A.SPELLS.curseOfElements.id,

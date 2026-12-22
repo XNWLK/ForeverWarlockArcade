@@ -2,6 +2,8 @@
 // with spare gold and starts every wave; it must hold at least ten waves. Also: gold never below zero, no tower on the
 // road, selling gives 60% back, enemies stay on the road, a champion at the gate costs five lives, towers hit with the
 // spells' real damage.
+// Also: right-click on an empty square builds nothing; New game asks first while a run is on; the best is kept after
+// every wave held; towers and enemies are drawn with frames used again; IsLive only while a wave comes.
 //   node tools/check-gate.js
 const { boot } = require('./host.js');
 const host = boot();
@@ -10,7 +12,7 @@ local A = __ADDON_NS
 local D = A.GateRules
 local old = GetCursorPosition
 function GetCursorPosition() if __CURX then return __CURX, __CURY end; return old() end
-local function clickCell(g, c, r, button)
+function clickCell(g, c, r, button)
   local sc = g.board:GetEffectiveScale()
   __CURX, __CURY = (g.board:GetLeft() + 8 + (c + 0.5) * D.CELL) * sc, (g.board:GetTop() - 8 - (r + 0.5) * D.CELL) * sc
   g:click(button or 'LeftButton')
@@ -98,6 +100,113 @@ for (let i = 1; i <= 2 && !host.errors.length; i++) {
 const rules = String(host.call('GRULES'));
 console.log('rules: ' + rules);
 if (/BAD/.test(rules)) fail += rules + '\n';
+host.run(`
+local A = __ADDON_NS
+local D = A.GateRules
+function GSCREEN()
+  local g = A.games.gate.obj
+  g:newGame()
+  local s = g.s
+  g.pick = 1
+  clickCell(g, 0, 0, 'RightButton')
+  if #s.towers > 0 or s.gold ~= D.GOLD then return 'right-click on an empty square bought a tower' end
+  -- nothing built yet: New game needs no second click
+  g.newBtn:Click()
+  if g.s == s then return 'New game on a fresh field should not ask' end
+  s = g.s
+  clickCell(g, 0, 0); clickCell(g, 1, 0)
+  if #s.towers ~= 2 then return 'left-click does not build' end
+  clickCell(g, 0, 0, 'RightButton')
+  if #s.towers ~= 1 then return 'right-click does not sell' end
+  g.newBtn:Click()
+  if g.s ~= s then return 'one click on New game threw the run away' end
+  if g.newBtn.label:GetText() ~= 'Sure?' then return 'New game does not ask' end
+  for i = 1, 31 do g:OnUpdate(0.1) end
+  if g.newBtn.label:GetText() ~= 'New game' then return 'Sure? does not go away' end
+  g.newBtn:Click()
+  if g.s ~= s then return 'one click after Sure? went away threw the run away' end
+  g.newBtn:Click()
+  if g.s == s then return 'the second click does not start a new game' end
+  if g.newBtn.label:GetText() ~= 'New game' then return 'Sure? stays after the new game' end
+  return 'ok'
+end
+function GBEST()
+  local g = A.games.gate.obj
+  g:newGame(); g.db.best = nil
+  local s = g.s
+  if g:IsLive() then return 'live before a wave' end
+  for w = 1, 3 do
+    g:nextWave(); g:OnPause()
+    if g:IsLive() ~= true then return 'not live in a wave' end
+    s.spawnQueue, s.enemies = {}, {}
+    g:OnUpdate(0.05)
+    if g:IsLive() then return 'live between waves' end
+    if g.db.best ~= w then return 'wave ' .. w .. ' held, best kept: ' .. tostring(g.db.best) end
+  end
+  g:nextWave(); s.lives = 1
+  s.enemies = { { id = 999, kind = 'footman', d = D.TOTAL - 0.1, hp = 9, max = 9, dots = {} } }
+  g:OnUpdate(0.05)
+  if not s.done or g.db.best ~= 3 or g:IsLive() then return 'the end: ' .. tostring(s.done) .. ' ' .. tostring(g.db.best) end
+  return 'ok'
+end
+-- towers and enemies used again carry nothing over
+function GVIEWS()
+  local g = A.games.gate.obj
+  g:newGame()
+  local s = g.s
+  s.gold = 99999
+  g.pick = 5; clickCell(g, 3, 3)
+  local t = s.towers[1]
+  D.upgrade(s, t); D.upgrade(s, t); g:refresh()
+  local v = g.tviews[t]
+  A.Kit.tween(v.glow, 5, function(f) v.glow:SetVertexColor(1, 0.5, 0.15, 0.8) end)
+  g:sell()
+  g.pick = 1; clickCell(g, 5, 5)
+  local w = g.tviews[s.towers[1]]
+  if w ~= v then return 'the sold tower\\'s frame is not used again' end
+  if A.Kit.tweens[v.glow] or not v:IsShown() then return 'a tower frame keeps its old glow' end
+  A.Kit.tick(1)
+  if v:GetAlpha() ~= 1 then return 'a tower frame stays faded' end
+  s.wave = 5
+  for round = 1, 2 do
+    s.enemies = {}
+    for i, kind in ipairs({ 'footman', 'runner', 'knight', 'champion' }) do s.enemies[i] = { id = round * 100 + i, kind = kind, d = 40 * i, hp = 1e9, max = 1e9, dots = {} } end
+    g:OnUpdate(0.01)
+    for _, e in ipairs(s.enemies) do
+      local ev = g.eviews[e.id]
+      if not ev:IsShown() or math.abs(ev:GetWidth() - D.KINDS[e.kind].size * 2) > 0.01 or ev.hp:GetWidth() < ev:GetWidth() - 0.5 then return 'a ' .. e.kind .. ' is drawn wrong' end
+    end
+  end
+  return 'ok'
+end
+`, '=gscreen');
+const screen = String(host.call('GSCREEN'));
+console.log('mouse and New game: ' + screen);
+if (screen !== 'ok') fail += 'mouse and New game: ' + screen + '\n';
+const gb = String(host.call('GBEST'));
+console.log('best and live: ' + gb);
+if (gb !== 'ok') fail += 'best and live: ' + gb + '\n';
+const views = String(host.call('GVIEWS'));
+console.log('tower and enemy frames: ' + views);
+if (views !== 'ok') fail += 'tower and enemy frames: ' + views + '\n';
+
+// frames are never freed in the game: from one game to the next the number of objects stops growing
+const made = [];
+host.run(`
+local A = __ADDON_NS
+local D = A.GateRules
+function GSHORT(n)   -- a few towers and three waves
+  local g = A.games.gate.obj
+  g:newGame()
+  local s = g.s
+  s.gold = 5000
+  for i, p in ipairs({ { 3, 3 }, { 5, 5 }, { 5, 7 }, { 8, 5 }, { 10, 5 }, { 12, 5 }, { 3, 1 }, { 6, 7 } }) do g.pick = 1 + i % 5; clickCell(g, p[1], p[2]) end
+  for w = 1, n do s.wave = math.max(s.wave, 3); g:nextWave(); local k = 0; while s.running and not s.done and k < 4000 do k = k + 1; g:OnUpdate(1 / 30) end end
+end
+`, '=gshort');
+for (let i = 1; i <= 6 && !host.errors.length; i++) { host.call('GSHORT', 3); made.push(host.nodes.size); }
+console.log('objects after each game: ' + made.join(' '));
+if (made[5] - made[2] > 15) fail += 'the number of objects keeps growing: ' + made.join(' ') + '\n';
 for (const n of host.nodes.values()) if (n.kind === 'font' && n.vis && n.text && /\bnil\b|NaN/.test(n.parsed.plain)) fail += 'text: ' + n.parsed.plain + '\n';
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }

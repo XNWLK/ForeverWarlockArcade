@@ -33,13 +33,15 @@ function toc() {
 }
 
 // web: true = like the web page (WOW_WEB), false = like the game
+// storage: the saved text by key (or an object with get and set of its own); combat: the fight is on already
 function boot(opts) {
   opts = opts || {};
   let clock = 0;
   const store = opts.storage || {};
   const host = new WowHost({
     fengari, measure, now: () => clock,
-    storage: { get: k => store[k] || null, set: (k, v) => { store[k] = v; } },
+    storage: typeof store.get === 'function' ? store : { get: k => store[k] || null, set: (k, v) => { store[k] = v; } },
+    combat: opts.combat, onSave: opts.onSave,
     onError: opts.quiet ? null : (m => console.log('LUA ERROR: ' + m)),
     meta: {},
   });

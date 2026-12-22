@@ -1,5 +1,7 @@
 // Plays Warlock Ware with a bot that answers right most of the time, through the game's own handlers, frame by frame.
 // Fails on Lua errors and "nil" on screen; checks that every micro-game can be won and lost.
+// Also: every round of every micro-game can be won by a person, however fast it gets (many seeds, 0 to 200 cleared);
+// the best is kept after every one cleared, and "new best!" is right at the end; IsLive.
 //   node tools/check-ware.js [games=8]
 const { boot } = require('./host.js');
 const GAMES = +process.argv[2] || 8;
@@ -52,4 +54,115 @@ for (let i = 0; i < GAMES && !host.errors.length; i++) {
 if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
 if (bad.size) { console.log('FAIL: text the game would not show:\n  ' + [...bad].join('\n  ')); process.exit(1); }
 console.log(scores.length + ' games, bot (85% right) cleared ' + (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) + ' on average; micro-games seen ' + host.call('WSEEN'));
+let fail = '';
+host.run(`
+local A = __ADDON_NS
+local G = A.WareGame
+-- one round of a micro-game at the speed after so many cleared, left alone: how long there is to win it
+-- (seconds from the moment you can know what to do to the last moment it still counts), and what it asks for
+function WTIME(key, cleared, seed)
+  local g = A.games.ware.obj
+  math.randomseed(seed)
+  g:start()
+  g.speed = 1.15 ^ math.floor(cleared / 4)
+  g.bag = { key }
+  g:nextMicro()
+  local m = g.m
+  local n = 0
+  while g.phase == 'ready' do n = n + 1; if n > 999 then error('never starts') end; g:OnUpdate(1 / 200) end
+  local first, last, open, dt = nil, nil, 0, 1 / 200
+  while g.phase == 'play' do
+    local can = not m.result
+    if key == 'proc' then can = can and m.shown and m.btn:IsShown()
+    elseif key == 'queue' then can = can and m.cast - m.t <= m.window end
+    if can then first = first or m.t; last = m.t; open = open + dt end
+    g:OnUpdate(dt)
+  end
+  return open, first or 99, m
+end
+-- the least a person needs, for each: see it, decide, move and click
+local LEAST = { tap = 1.1, queue = 0.12, proc = 0.6, refresh = 0.85, pick = 1.5, drain = 1.4, bomb = 0.9 }
+function WFAIR()
+  local out = {}
+  for _, key in ipairs(G.ORDER) do
+    local least, worst
+    for cleared = 0, 200, 4 do
+      for seed = 1, (key == 'proc' or key == 'refresh' or key == 'pick') and 12 or 2 do
+        local open, first, m = WTIME(key, cleared, seed * 31 + cleared)
+        local why
+        if open < LEAST[key] then why = string.format('only %.2f s', open)
+        elseif key == 'queue' and first < 0.35 then why = 'the green part comes too early'
+        elseif key == 'drain' and m.need / (open - 0.25) > 6.5 then why = m.need .. ' clicks in ' .. string.format('%.2f', open) .. ' s'
+        elseif key == 'pick' then
+          local good = 0
+          for _, b in ipairs(m.parts) do if m.q.ok and m.q.ok(b.key) or (not m.q.ok and b.key == m.answer) then good = good + 1 end end
+          if good ~= 1 then why = good .. ' right answers' end
+        end
+        if why and not worst then worst = key .. ' at ' .. cleared .. ' cleared: ' .. why end
+        if not least or open < least then least = open end
+      end
+    end
+    out[#out + 1] = worst and ('BAD ' .. worst) or string.format('%s %.2f', key, least)
+  end
+  return table.concat(out, ', ')
+end
+-- and a person's reaction wins them all through the game's own buttons and keys: 0.45 s to see and decide (0.8 s to read
+-- a question or find an icon), 6 clicks a second
+function WHUMAN()
+  local g = A.games.ware.obj
+  local WAIT = { tap = 0.8, refresh = 0.8, pick = 1.2, bomb = 0.6, proc = 0.5, drain = 0.3 }
+  for _, key in ipairs(G.ORDER) do for cleared = 0, 200, 20 do for seed = 1, 4 do
+    g:start()
+    g.speed = 1.15 ^ math.floor(cleared / 4)
+    math.randomseed(seed + cleared)
+    g.bag = { key }; g:nextMicro()
+    while g.phase == 'ready' do g:OnUpdate(1 / 30) end
+    local m, seen, clicked = g.m, nil, 0
+    while g.phase == 'play' do
+      if key ~= 'proc' or m.shown then seen = seen or m.t end
+      local t = seen and m.t - seen or -1
+      if key == 'queue' then if m.t >= m.cast - 0.2 then g:OnKey('SPACE') end
+      elseif t >= WAIT[key] then
+        if key == 'tap' then for _, b in ipairs(m.parts) do if b.key == 'lifeTap' then b:Click(); break end end
+        elseif key == 'proc' then m.btn:Click()
+        elseif key == 'refresh' then m.low:Click()
+        elseif key == 'pick' then for _, b in ipairs(m.parts) do if m.q.ok and m.q.ok(b.key) or (not m.q.ok and b.key == m.answer) then b:Click(); break end end
+        elseif key == 'bomb' then g:OnKey(m.safe == 1 and 'LEFT' or 'RIGHT')
+        elseif key == 'drain' and (t - WAIT.drain) * 6 >= clicked then clicked = clicked + 1; m.btn:Click() end
+      end
+      g:OnUpdate(1 / 30)
+    end
+    if m.result ~= 'win' then return key .. ' at ' .. cleared .. ' cleared was lost' end
+  end end end
+  return 'ok'
+end
+function WBEST()
+  local g = A.games.ware.obj
+  g.phase = nil
+  if g:IsLive() then return 'live before the start' end
+  local function run(n)
+    g:start()
+    for i = 1, n do g:finish(true); if (g.db.best or 0) < i then return 'cleared ' .. i .. ', best kept: ' .. tostring(g.db.best) end end
+    if g:IsLive() ~= true then return 'not live while playing' end
+    g.lifeLeft = 1; g:finish(false); g:OnUpdate(1)
+    if g.phase ~= 'over' or g:IsLive() then return 'not over' end
+    return g.overlay.body:GetText():find('new best', 1, true) and 'new' or 'old'
+  end
+  g.db.best = nil
+  local a, b, c = run(3), run(3), run(5)
+  if a .. b .. c ~= 'newoldnew' then return a .. ', ' .. b .. ', ' .. c end
+  return g.db.best == 5 and 'ok' or 'best ' .. tostring(g.db.best)
+end
+`, '=wfair');
+const fair = String(host.call('WFAIR'));
+console.log('least time to win, 0 to 200 cleared: ' + fair);
+if (/BAD/.test(fair) || host.errors.length) fail += 'rounds that cannot be won: ' + fair + '\n';
+const human = String(host.call('WHUMAN'));
+console.log('a player with a normal reaction: ' + human);
+if (human !== 'ok') fail += 'a player with a normal reaction: ' + human + '\n';
+const wb = String(host.call('WBEST'));
+console.log('best kept: ' + wb);
+if (wb !== 'ok') fail += 'best kept: ' + wb + '\n';
+if (host.errors.length) { console.log('FAIL: Lua error\n' + host.errors.join('\n')); process.exit(1); }
+if (fail) { console.log('FAIL:\n' + fail); process.exit(1); }
 console.log('OK');

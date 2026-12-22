@@ -139,8 +139,19 @@ local function build()
   -- help panel (rules of the open game)
   local help = K.box(W, 540, 440, { 0.075, 0.06, 0.11, 0.98 }, { 1, 0.8, 0.28, 0.7 }, 1)
   help:SetPoint('CENTER', W.content, 'CENTER')
-  help:SetFrameLevel(W:GetFrameLevel() + 60)
+  help:SetFrameLevel(W:GetFrameLevel() + 700)   -- above every game (Soul Circles goes past 300) and above "Paused"
   help:EnableMouse(true)
+  -- the game behind the open panel takes no clicks; a click beside the panel closes it
+  W.helpShade = CreateFrame('Frame', nil, W.content)
+  W.helpShade:SetAllPoints()
+  W.helpShade:SetFrameLevel(W:GetFrameLevel() + 690)
+  W.helpShade:EnableMouse(true)
+  W.helpShade:EnableMouseWheel(true)
+  W.helpShade:SetScript('OnMouseWheel', function() end)
+  W.helpShade:SetScript('OnMouseDown', function() help:Hide() end)
+  W.helpShade:Hide()
+  help:HookScript('OnShow', function() W.helpShade:Show() end)
+  help:SetScript('OnHide', function() W.helpShade:Hide() end)
   help.title = K.text(help, 20, K.C.gold, 'CENTER', K.FONT_TITLE)
   help.title:SetPoint('TOP', 0, -16)
   help.rule = K.rect(help, 'ARTWORK', K.C.gold, 0.35)
@@ -156,32 +167,50 @@ local function build()
   help:Hide()
   W.helpPanel = help
 
-  W:EnableKeyboard(true)
-  W:SetPropagateKeyboardInput(true)
+  A.buildPause()
+
+  -- Whether a key also goes on to the game (movement, spells) can only be set out of combat and then stays: so it is
+  -- opened when a fight starts, and in a fight the arcade leaves every key alone.
   W:SetScript('OnKeyDown', function(self, key)
-    local used = false
-    if W.helpPanel:IsShown() and (key == 'ESCAPE' or key == 'ENTER' or key == 'SPACE') then W.helpPanel:Hide(); used = true
-    elseif A.current and A.current.obj.OnKey then used = A.current.obj:OnKey(key) and true or false
-    elseif not A.current and (key == 'LEFT' or key == 'RIGHT') then A.turnPage(key == 'LEFT' and -1 or 1); used = true end
-    if not InCombatLockdown() then self:SetPropagateKeyboardInput(not used) end
+    if A.inCombat() then return end
+    self:SetPropagateKeyboardInput(not A.key(key))
   end)
   -- letting go of a key (hold notes in Tap Tap DPS)
   W:SetScript('OnKeyUp', function(self, key)
-    if A.current and A.current.obj.OnKeyUp then A.current.obj:OnKeyUp(key) end
+    if A.playing() and not A.inCombat() and A.current.obj.OnKeyUp then A.current.obj:OnKeyUp(key) end
   end)
   W:SetScript('OnUpdate', function(_, dt)
+    if dt > 0.1 then dt = 0.1 end   -- after a hitch no game jumps ahead
     K.tick(dt)
     A.drift(dt)
-    if A.current and A.current.obj.OnUpdate then A.current.obj:OnUpdate(dt) end
+    if A.playing() then
+      if A.current.obj.OnUpdate then A.current.obj:OnUpdate(dt) end
+    else A.countIn(dt) end
   end)
-  W:SetScript('OnHide', function() GameTooltip:Hide(); if A.current and A.current.obj.OnPause then A.current.obj:OnPause() end end)
+  W:SetScript('OnHide', function() GameTooltip:Hide(); A.interrupt() end)
+  W:SetScript('OnEvent', function(_, event)
+    if event == 'PLAYER_REGEN_DISABLED' then   -- fires just before the lockdown: the last moment to open the keys
+      W.combat = true
+      A.openKeys()
+      A.interrupt()
+    elseif event == 'PLAYER_REGEN_ENABLED' then
+      W.combat = false
+      A.openKeys()
+      A.refreshPause()
+    elseif event == 'ARCADE_PAGE_AWAY' then W.away = true; A.interrupt()   -- the web page: hidden tab or no focus
+    elseif event == 'ARCADE_PAGE_BACK' then W.away = false
+    else fitWeb() end
+  end)
+  W:EnableKeyboard(false)
+  A.openKeys()
 
   A.buildPicker()
   if A.WEB then
-    W:RegisterEvent('DISPLAY_SIZE_CHANGED')
-    W:SetScript('OnEvent', fitWeb)
+    for _, e in ipairs({ 'DISPLAY_SIZE_CHANGED', 'ARCADE_PAGE_AWAY', 'ARCADE_PAGE_BACK' }) do W:RegisterEvent(e) end
     fitWeb()
   else
+    W:RegisterEvent('PLAYER_REGEN_DISABLED')
+    W:RegisterEvent('PLAYER_REGEN_ENABLED')
     tinsert(UISpecialFrames, 'WarlockArcadeFrame')
     local pos = A.db().pos
     W:SetScale(A.db().scale or 1)
@@ -189,6 +218,106 @@ local function build()
     W:Hide()
   end
   A.open(nil)
+end
+
+-- ---- keys ----
+function A.inCombat() return W.combat or InCombatLockdown() end
+-- every key goes on to the game until one is used here; the keyboard is only taken once that could be set (a window
+-- built in the middle of a fight waits for its end)
+function A.openKeys()
+  if InCombatLockdown() then return end
+  W:SetPropagateKeyboardInput(true)
+  W:EnableKeyboard(true)
+end
+local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
+-- one key press: returns true if the arcade used it
+function A.key(key)
+  -- Ctrl+1 and Alt+F are the player's own keybinds (Shift is not left out: Tap Tap DPS can have it as a key). The web
+  -- page sorts out the browser's shortcuts itself (web/wow-dom.js)
+  if not A.WEB and not MODIFIER[key] and (IsControlKeyDown() or IsAltKeyDown()) then return false end
+  local go = key == 'ENTER' or key == 'SPACE'
+  if W.helpPanel:IsShown() then
+    if go or key == 'ESCAPE' then W.helpPanel:Hide(); return true end
+    return false
+  end
+  if W.pause:IsShown() then
+    if go then A.resume() end
+    return go
+  end
+  if A.current then return A.playing() and A.current.obj.OnKey and A.current.obj:OnKey(key) and true or false end
+  if key == 'LEFT' or key == 'RIGHT' then A.turnPage(key == 'LEFT' and -1 or 1); return true end
+  return false
+end
+
+-- ---- pause ----
+-- The help panel, a hidden or unfocused web page, a hidden window and the start of a fight interrupt a game: it gets
+-- OnPause (lets go of everything held) and no time or keys. A round in which time matters (the game's IsLive) then
+-- waits under "Paused" until the player goes on, with a short 3-2-1.
+local COUNT, COUNT_STEP = 3, 0.5
+function A.buildPause()
+  local p = CreateFrame('Frame', nil, W.content)
+  p:SetAllPoints()
+  p:SetFrameLevel(W:GetFrameLevel() + 600)
+  p:EnableMouse(true)
+  p:EnableMouseWheel(true)
+  p:SetScript('OnMouseWheel', function() end)   -- the wheel must not reach the game below
+  p:SetScript('OnMouseDown', function() A.resume() end)
+  p.shade = K.rect(p, 'BACKGROUND', { 0.02, 0.015, 0.035 }, 0.62)
+  p.shade:SetAllPoints()
+  p.box = K.box(p, 320, 128, { 0.075, 0.06, 0.11, 0.98 }, { 1, 0.8, 0.28, 0.7 }, 1)
+  p.box:SetPoint('CENTER', 0, 0)
+  p.title = K.text(p.box, 28, K.C.gold, 'CENTER', K.FONT_TITLE)
+  p.title:SetPoint('TOP', 0, -26)
+  p.title:SetText('Paused')
+  p.hint = K.text(p.box, 13, K.C.text, 'CENTER')
+  p.hint:SetPoint('BOTTOM', 0, 28)
+  p.count = K.text(p, 96, K.C.gold, 'CENTER', K.FONT_TITLE)
+  p.count:SetPoint('CENTER', 0, 0)
+  p:Hide()
+  W.pause = p
+end
+function A.refreshPause()
+  local p = W.pause
+  p.hint:SetText(A.inCombat() and 'Click to go on' or 'Click or press Space to go on')
+  p.box:SetShown(not p.left)
+  p.count:SetShown(p.left ~= nil)
+  if p.left then
+    local n = math.max(1, math.ceil(p.left / COUNT_STEP))
+    if n ~= p.n then p.n = n; p.count:SetText(tostring(n)); A.sound('countdown') end
+  end
+end
+local function showPause()
+  W.pause.left, W.pause.n = nil, nil
+  W.pause:Show()
+  A.refreshPause()
+end
+local function isLive(obj) return obj.IsLive and obj:IsLive() and true or false end
+-- time and keys reach the open game only then
+function A.playing()
+  return A.current ~= nil and not W.away and not W.pause:IsShown() and not W.helpPanel:IsShown()
+end
+function A.interrupt()
+  if not A.current then return end
+  local obj = A.current.obj
+  local live = isLive(obj)
+  if obj.OnPause then obj:OnPause() end
+  if live then showPause() end
+end
+-- the player goes on: 3, 2, 1
+function A.resume()
+  local p = W.pause
+  if p.left or W.away or W.helpPanel:IsShown() then return end
+  p.left = COUNT * COUNT_STEP
+  A.refreshPause()
+end
+function A.countIn(dt)
+  local p = W.pause
+  if not p:IsShown() or not p.left then return end
+  p.left = p.left - dt
+  if p.left > 0.001 then A.refreshPause(); return end
+  p.left = nil
+  p:Hide()
+  A.sound('go')
 end
 
 -- the embers: rise, sway, pulse, come back at the bottom
@@ -221,20 +350,30 @@ function A.toggleHelp()
   p.title:SetText(def.name)
   p.body:SetText(table.concat(def.help, '|n'))
   p:Show()
+  A.interrupt()
 end
 
 -- open a game by key, or the picker with nil
 function A.open(key)
   GameTooltip:Hide()
-  if A.current then A.current.obj:Hide() end
+  if A.current then
+    local c = A.current
+    c.def.leftLive = isLive(c.obj)
+    if c.obj.OnPause then c.obj:OnPause() end
+    c.obj:Hide()
+  end
   A.current = nil
   W.helpPanel:Hide()
+  W.pause:Hide()
   if key and A.games[key] and A.games[key].ready then
     local def = A.games[key]
     def.obj = def.obj or def.create(W.content)
     A.current = { def = def, obj = def.obj }
     W.picker:Hide()
     def.obj:Show()
+    -- back in a round that was left running: it waits until the player is ready
+    if def.leftLive and isLive(def.obj) then showPause() end
+    def.leftLive = nil
     A.db().last = key
   else
     W.picker:Show()
@@ -244,6 +383,7 @@ function A.open(key)
 end
 
 -- ---- the game picker ----
+local ICON = 50
 function A.buildPicker()
   local P = CreateFrame('Frame', nil, W.content)
   P:SetAllPoints()
@@ -273,40 +413,44 @@ function A.buildPicker()
     t.hover:SetPoint('TOPLEFT', -20, 20); t.hover:SetPoint('BOTTOMRIGHT', 20, -20)
     t.hover:SetVertexColor(K.C.accent[1], K.C.accent[2], K.C.accent[3], 1)
     t.hover:SetAlpha(0)
+    -- the name has a line of its own over the whole tile, then the icon with up to four lines of text beside it and the
+    -- best score at the bottom: room for fonts a fifth wider than expected (checked in tools/check-layout.js)
     t.iconBg = K.shape(t, 'BORDER', 'rr6', 1)
-    t.iconBg:SetSize(66, 66)
-    t.iconBg:SetPoint('LEFT', 12, 0)
+    t.iconBg:SetSize(58, 58)
+    t.iconBg:SetPoint('TOPLEFT', 12, -38)
     t.iconBg:SetVertexColor(0, 0, 0, 0.55)
-    t.icon = K.icon(t, 58, def.icon)
+    t.icon = K.icon(t, ICON, def.icon)
     t.icon:SetPoint('CENTER', t.iconBg, 'CENTER')
     t.iconRing = K.shape(t, 'OVERLAY', 'rl6_1')
     t.iconRing:SetPoint('TOPLEFT', t.iconBg, 'TOPLEFT'); t.iconRing:SetPoint('BOTTOMRIGHT', t.iconBg, 'BOTTOMRIGHT')
     t.iconRing:SetVertexColor(1, 0.8, 0.28, 0.35)
     t.name = K.text(t, 15, K.C.gold, 'LEFT', K.FONT)
-    t.name:SetPoint('TOPLEFT', 90, -13)
-    t.name:SetPoint('TOPRIGHT', -10, -13)
+    t.name:SetPoint('TOPLEFT', 12, -10)
+    t.name:SetPoint('TOPRIGHT', -8, -10)
+    t.name:SetWordWrap(false)
     t.name:SetText(def.name)
     t.tag = K.text(t, 11, K.C.dim, 'LEFT')
-    t.tag:SetPoint('TOPLEFT', t.name, 'BOTTOMLEFT', 0, -4)
-    t.tag:SetPoint('TOPRIGHT', t.name, 'BOTTOMRIGHT', 0, -4)
-    t.tag:SetHeight(40)
+    t.tag:SetPoint('TOPLEFT', 80, -33)
+    t.tag:SetPoint('TOPRIGHT', -8, -33)
+    t.tag:SetHeight(56)
     t.tag:SetWordWrap(true)
     t.tag:SetJustifyV('TOP')
     t.tag:SetSpacing(1)
     t.tag:SetText(def.tagline or '')
     t.best = K.text(t, 11, K.C.text, 'LEFT')
-    t.best:SetPoint('BOTTOMLEFT', 90, 11)
-    t.best:SetPoint('BOTTOMRIGHT', -10, 11)
+    t.best:SetPoint('BOTTOMLEFT', 80, 9)
+    t.best:SetPoint('BOTTOMRIGHT', -8, 9)
+    t.best:SetWordWrap(false)
     t:SetScript('OnEnter', function(self)
       if not self.def.ready then return end
       self:SetBorderColor(K.C.accent[1], K.C.accent[2], K.C.accent[3], 1)
-      K.tween(self.hover, 0.15, function(f) self.hover:SetAlpha(0.5 * f); self.icon:SetSize(58 + 4 * f, 58 + 4 * f) end)
+      K.tween(self.hover, 0.15, function(f) self.hover:SetAlpha(0.5 * f); self.icon:SetSize(ICON + 4 * f, ICON + 4 * f) end)
       A.sound('hover')
     end)
     t:SetScript('OnLeave', function(self)
       self:SetBorderColor(K.C.line[1], K.C.line[2], K.C.line[3], 1)
       local a = self.hover:GetAlpha()
-      K.tween(self.hover, 0.2, function(f) self.hover:SetAlpha(a * (1 - f)); self.icon:SetSize(62 - 4 * f, 62 - 4 * f) end, function() self.icon:SetSize(58, 58) end)
+      K.tween(self.hover, 0.2, function(f) self.hover:SetAlpha(a * (1 - f)); self.icon:SetSize(ICON + 4 - 4 * f, ICON + 4 - 4 * f) end, function() self.icon:SetSize(ICON, ICON) end)
     end)
     t:SetScript('OnClick', function(self) if self.def.ready then A.sound('open'); A.open(self.def.key) end end)
     P.tiles[i] = t

@@ -19,10 +19,7 @@ R.KINDS = {
   bat = { w = 44, h = 26, fly = true },
 }
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local rng = A.Kit.rng
 function R.new(seed)
   return { rand = rng(seed or 1), y = 0, vy = 0, duck = false, hold = false, speed = R.SPEED, dist = 0, souls = 0, things = {},
     next = 500, t = 0, acc = 0, started = false, done = false, events = {} }
@@ -35,8 +32,21 @@ function R.jump(s)
   if R.onGround(s) and not s.duck then s.vy = R.JUMP; s.events[#s.events + 1] = { kind = 'jump' } end
 end
 -- letting go early cuts the jump short
-function R.release(s) s.hold = false; if s.vy > 0 then s.vy = s.vy * R.CUT end end
-function R.setDuck(s, on) if s.done then return end; s.started = s.started or on; s.duck = on and true or false end
+function R.release(s) if s.hold and s.vy > 0 then s.vy = s.vy * R.CUT end; s.hold = false end
+function R.setDuck(s, on) if s.done then return end; s.started = s.started or on; s.duck = on and true or false; s.stand = nil end
+-- is the next thing in the way a fire bat, on top of the runner or about to be?
+local function batNext(s)
+  for _, th in ipairs(s.things) do
+    if th.kind ~= 'soul' and th.x + th.w > R.X - R.SIZE / 2 then return th.kind == 'bat' and th.x < R.X + R.SIZE / 2 + s.speed * 0.4 end
+  end
+  return false
+end
+-- play is interrupted (a pause): the keys count as let go. That must not cost the run: a jump goes on as it was, and a
+-- runner ducking under a bat stands up once it is past
+function R.letGo(s)
+  s.hold = false
+  if s.duck then if batNext(s) then s.stand = true else s.duck, s.stand = false, nil end end
+end
 function R.box(s)
   local h = (s.duck and R.onGround(s)) and R.SIZE / 2 or R.SIZE
   return R.X - R.SIZE / 2 + 4, s.y, R.SIZE - 8, h - 2
@@ -67,6 +77,7 @@ local function step(s, dt)
   s.next = s.next - v
   if s.next <= R.W + 60 then spawn(s, s.next + 0) end
   while s.things[1] and s.things[1].x + s.things[1].w < -20 do table.remove(s.things, 1) end
+  if s.stand and not batNext(s) then s.duck, s.stand = false, nil end
   local bx, by, bw, bh = R.box(s)
   for i = #s.things, 1, -1 do
     local th = s.things[i]
@@ -90,13 +101,16 @@ function R.score(s) return floor(s.dist / 10) + 50 * s.souls end
 -- ---------------------------------------------------------------------------------------------------------------
 local G = {}
 G.__index = G
+local GRACE = 0.6      -- seconds after the crash in which the jump keys do nothing, so that the last jump does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
   g.f = CreateFrame('Frame', nil, parent)
   g.f:SetAllPoints()
   g.db = A.db('runner')
-  g.views = {}
+  g.views, g.pool = {}, {}
+  for kind in pairs(R.KINDS) do g.pool[kind] = {} end
+  g.pool.soul = {}
   g:build()
   g.f:Hide()
   return g
@@ -170,9 +184,17 @@ function G:build()
   self:play(true)
 end
 
+-- a thing's frame: one of its kind from the pool if there is one (frames are never freed in the game); within a kind
+-- only the size differs
 function G:thingView(th)
   local v = self.views[th]
   if v then return v end
+  v = table.remove(self.pool[th.kind])
+  if v then
+    v:SetSize(th.w, th.h); v.glow:SetSize(th.w * 2, th.h * 2.6)
+    self.views[th] = v
+    return v
+  end
   v = CreateFrame('Frame', nil, self.layer)
   v:SetSize(th.w, th.h)
   v.glow = K.shape(v, 'BACKGROUND', 'glow'); v.glow:SetPoint('CENTER'); v.glow:SetSize(th.w * 2, th.h * 2.6)
@@ -187,9 +209,11 @@ function G:thingView(th)
   self.views[th] = v
   return v
 end
+function G:drop(th) local v, p = self.views[th], self.pool[th.kind]; v:Hide(); p[#p + 1] = v; self.views[th] = nil end
 function G:play(quiet)
-  for th, v in pairs(self.views) do v:Hide(); self.views[th] = nil end
+  for th in pairs(self.views) do self:drop(th) end
   self.s = R.new(math.random(1, 2000000000))
+  self.deadT = nil
   self.pop:clear()
   self.idle:SetText('Space, Up or a click to start running'); self.idle2:SetText('Best: ' .. (self.db.best or 0))
   if not quiet then A.sound('open') end
@@ -203,7 +227,9 @@ function G:jump()
   R.jump(s)
 end
 function G:Show() self.f:Show(); self:refresh() end
-function G:Hide() self.f:Hide(); GameTooltip:Hide(); if self.s then R.release(self.s); R.setDuck(self.s, false) end end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause() end
+function G:IsLive() return self.s.started and not self.s.done end   -- the run waits for the first jump
+function G:OnPause() if self.s then R.letGo(self.s) end end
 
 function G:draw()
   local s = self.s
@@ -221,7 +247,7 @@ function G:draw()
     v:ClearAllPoints(); v:SetPoint('BOTTOMLEFT', self.board, 'BOTTOMLEFT', th.x, R.GROUND + th.y)
     v:Show()
   end
-  for th, v in pairs(self.views) do if not seen[th] then v:Hide(); self.views[th] = nil end end
+  for th in pairs(self.views) do if not seen[th] then self:drop(th) end end
   self.scoreT:SetText(s.started and tostring(R.score(s)) or '')
 end
 function G:refresh()
@@ -236,6 +262,7 @@ end
 
 function G:OnUpdate(dt)
   self.pop:update(dt)
+  if self.deadT then self.deadT = self.deadT - dt; if self.deadT <= 0 then self.deadT = nil end end
   local s = self.s
   if s.done then return end
   local before = s.dist
@@ -248,6 +275,7 @@ function G:OnUpdate(dt)
     elseif e.kind == 'soul' then self.pop:show('+50', R.X, R.GROUND + s.y + 60, C.fel, 15, 0.6); A.sound('coin')
     elseif e.kind == 'crash' then
       A.sound('crit')
+      self.deadT = GRACE
       local score = R.score(s)
       local isNew = score > (self.db.best or 0)
       if isNew then self.db.best = score end
@@ -263,7 +291,7 @@ function G:OnUpdate(dt)
 end
 function G:OnKey(key)
   if key == 'SPACE' or key == 'UP' or key == 'W' then
-    if self.s.done then self:play() else self:jump() end
+    if not self.s.done then self:jump() elseif not self.deadT then self:play() end
     return true
   end
   if key == 'DOWN' or key == 'S' then R.setDuck(self.s, true); return true end

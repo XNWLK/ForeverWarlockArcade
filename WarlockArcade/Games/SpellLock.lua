@@ -23,10 +23,7 @@ function L.damage(key)
   local dot = c and c.tick and c.tick * c.ticks or 0
   return floor(direct * crit + dot * 0.5)     -- a DoT's first half: the fight goes on without you
 end
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local rng = A.Kit.rng
 function L.new(seed)
   local s = { rand = rng(seed or 1), t = 0, hp = A.CHARACTER.maxHealth, maxHp = A.CHARACTER.maxHealth, cd = 0, score = 0, locks = 0,
     hits = 0, taken = 0, done = false, won = false, events = {}, foes = {} }
@@ -155,6 +152,8 @@ function G:play()
 end
 function G:Show() self.f:Show(); self:refresh() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() end   -- nothing is held: a lock is one press
 function G:lock(i)
   local s = self.s
   if not s or s.done then return end

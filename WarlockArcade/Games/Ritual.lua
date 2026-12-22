@@ -11,10 +11,7 @@ A.RitualRules = R
 R.RUNES = { { 'Imp', A.PETS.imp.spell, { 1, 0.5, 0.2 } }, { 'Voidwalker', A.PETS.voidwalker.spell, { 0.45, 0.55, 1 } },
   { 'Succubus', A.PETS.succubus.spell, { 1, 0.4, 0.75 } }, { 'Felhunter', A.PETS.felhunter.spell, { 0.5, 1, 0.4 } } }
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function R.new(seed)
   local s = { rand = rng(seed or 1), seq = {}, at = 0, round = 0, done = false, phase = 'show' }
   R.grow(s)
@@ -149,6 +146,8 @@ function G:press(i)
   end
   self:lightRune(i, 0.3)
   if res == 'round' then
+    -- kept right away: a run left in the middle (or a reload) counts too
+    self.db.best = max(self.db.best or 0, s.round)
     s.phase = 'wait'
     self.seq:add(0.5, function() A.sound('combo'); R.grow(s); self:show() end)
   end
@@ -157,6 +156,10 @@ end
 -- leaving in the middle: the sequence is shown again when you come back
 function G:Show() self.f:Show(); local s = self.s; if s and not s.done and s.phase ~= 'repeat' then if s.phase == 'wait' then R.grow(s) end; self:show() end; self:refresh() end
 function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.seq:clear() end
+-- time only matters while the sequence is shown; repeating it has no time limit
+function G:IsLive() local s = self.s; return s ~= nil and not s.done and s.phase ~= 'repeat' end
+-- interrupted while it was shown: it is shown again from the start, nobody remembers half of it
+function G:OnPause() local s = self.s; if s and not s.done and s.phase == 'show' then self:show() end end
 
 function G:refresh()
   local s = self.s

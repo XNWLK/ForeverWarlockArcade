@@ -32,10 +32,7 @@ function T.damage(key)
   local ticks = c and c.ticks or (s.duration and s.tickEvery and floor(s.duration / s.tickEvery + 0.5)) or 0
   return floor(direct * crit + tick * ticks)
 end
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function T.new(seed)
   local s = { rand = rng(seed or 1), grid = {}, bag = {}, score = 0, lines = 0, level = 1, fall = 0, lock = 0, done = false, events = {} }
   for r = 1, T.H do s.grid[r] = {} end
@@ -150,6 +147,7 @@ G.__index = G
 local CS = 22
 local BW, BH = T.W * CS + 16, T.H * CS + 16
 local REPEAT_FIRST, REPEAT = 0.17, 0.05
+local GRACE = 0.6      -- seconds after the end in which Space does nothing, so that the last drop does not wipe the result
 
 function G.create(parent)
   local g = setmetatable({}, G)
@@ -226,7 +224,7 @@ end
 
 function G:play()
   self.s = T.new(math.random(1, 2000000000))
-  self.held = {}
+  self.held, self.deadT = {}, nil
   self.pop:clear()
   self.idle:SetText('')
   A.sound('go')
@@ -234,7 +232,9 @@ function G:play()
   self:refresh()
 end
 function G:Show() self.f:Show(); if not self.s then self.idle:SetText('Press Play or Enter'); self:refresh() else self:draw(); self:refresh() end end
-function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.held = {} end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause() end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() self.held = {} end
 
 -- one press: does the move now and, for Left / Right / Down, keeps repeating while held
 function G:press(key)
@@ -268,7 +268,7 @@ function G:finish()
   if isNew then self.db.best = s.score end
   self.idle:SetText((isNew and 'New best! ' or 'The well is full! ') .. K.num(s.score) .. ' damage, ' .. s.lines .. ' rows')
   A.sound('lose')
-  self.held = {}
+  self.held, self.deadT = {}, GRACE
 end
 
 function G:draw()
@@ -305,6 +305,7 @@ end
 
 function G:OnUpdate(dt)
   self.pop:update(dt)
+  if self.deadT then self.deadT = self.deadT - dt; if self.deadT <= 0 then self.deadT = nil end end
   local s = self.s
   if not s or s.done then return end
   -- held keys repeat
@@ -322,7 +323,7 @@ end
 local KEYS = { LEFT = true, RIGHT = true, UP = true, DOWN = true, SPACE = true, A = true, D = true, W = true, S = true, X = true, Z = true }
 function G:OnKey(key)
   if KEYS[key] then
-    if not self.s or self.s.done then if key == 'SPACE' then self:play() end; return true end
+    if not self.s or self.s.done then if key == 'SPACE' and not self.deadT then self:play() end; return true end
     self:press(key)
     return true
   end

@@ -4,7 +4,7 @@
 local ADDON, A = ...
 local K = A.Kit
 local C = K.C
-local floor, min, max = math.floor, math.min, math.max
+local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 
 local I = {}
 A.IconleRules = I
@@ -22,6 +22,8 @@ I.SAME = {
   { 'pet:imp', 'talent:improvedImp' }, { 'pet:voidwalker', 'talent:improvedVoidwalker' }, { 'pet:felhunter', 'talent:improvedFelhunter' },
 }
 
+-- the keys in a fixed order: pairs() walks a table differently in the game and in the browser
+local function keysOf(t) local k = {}; for key in pairs(t) do k[#k + 1] = key end; table.sort(k); return k end
 -- the answers: one per picture, with every name that picture has
 function I.answers()
   if I._answers then return I._answers end
@@ -31,9 +33,9 @@ function I.answers()
     byRef[ref] = a
     list[#list + 1] = a
   end
-  for key, s in pairs(A.SPELLS) do add('spell:' .. key, s.name, s.id, 'Spell', s.tree) end
-  for key, t in pairs(A.TALENTS) do add('talent:' .. key, t.name, t.spell, 'Talent', t.tree) end
-  for key, p in pairs(A.PETS) do add('pet:' .. key, p.name, p.spell, 'Demon', nil) end
+  for _, key in ipairs(keysOf(A.SPELLS)) do local s = A.SPELLS[key]; add('spell:' .. key, s.name, s.id, 'Spell', s.tree) end
+  for _, key in ipairs(keysOf(A.TALENTS)) do local t = A.TALENTS[key]; add('talent:' .. key, t.name, t.spell, 'Talent', t.tree) end
+  for _, key in ipairs(keysOf(A.PETS)) do local p = A.PETS[key]; add('pet:' .. key, p.name, p.spell, 'Demon', nil) end
   for _, same in ipairs(I.SAME) do
     local keep = byRef[same[1]]
     for i = 2, #same do
@@ -65,27 +67,46 @@ function I.answers()
   -- remove repeated names (a spell and a talent named alike)
   local uniq = {}
   for _, n in ipairs(names) do if uniq[#uniq] ~= n then uniq[#uniq + 1] = n end end
-  I._answers, I._names = list, uniq
+  local refs = {}
+  for _, a in ipairs(list) do for _, r in ipairs(a.refs) do refs[r] = a end end
+  I._answers, I._names, I._byRef = list, uniq, refs
   return list
 end
 function I.names() I.answers(); return I._names end
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local rng = A.Kit.rng
 function I.dailyIndex(day)
   local n = #I.answers()
   local step = 37
   while n % step == 0 do step = step + 2 end
   return ((day * step) % n) + 1
 end
--- a puzzle: the answer and where the zoom looks (a point that stays the same while zooming out)
+-- a puzzle: the answer and where the zoom looks (a point that stays the same while zooming out). The answer is kept as
+-- 'spell:shadowBolt', never as its place in the list, which moves when the sim's data changes
 function I.new(index, seed, daily)
   local rand = rng(seed)
-  return { answer = index, cx = 0.3 + rand() * 0.4, cy = 0.3 + rand() * 0.4, guesses = {}, done = false, won = false, daily = daily }
+  return { ref = I.answers()[index].refs[1], cx = 0.3 + rand() * 0.4, cy = 0.3 + rand() * 0.4, guesses = {}, done = false, won = false, daily = daily }
 end
-function I.answerOf(s) return I.answers()[s.answer] end
+function I.daily(day) return I.new(I.dailyIndex(day), day * 131 + 7, true) end
+-- nil only for a finished icon whose answer is no longer in the data
+function I.answerOf(s) I.answers(); return s.ref and I._byRef[s.ref] end
+-- a daily read back from the saved variables: a finished one stays, a started one only while it is still today's icon.
+-- Older saves have the place in the list (answer) instead of ref
+function I.restore(s, day)
+  local fresh = I.daily(day)
+  if not s then return fresh end
+  if s.done then
+    if not s.ref then
+      local a = I.answers()[s.answer]
+      if s.won then a = I.named(s.guesses[#s.guesses]) end     -- the last guess was the answer
+      s.ref = a and a.refs[1]
+    end
+    return s
+  end
+  if not s.ref and s.answer == I.dailyIndex(day) and abs(s.cx - fresh.cx) < 1e-6 and abs(s.cy - fresh.cy) < 1e-6 then s.ref = fresh.ref end
+  return s.ref == fresh.ref and s or fresh
+end
+function I.named(name) for _, a in ipairs(I.answers()) do for _, n in ipairs(a.names) do if n == name then return a end end end end
 function I.isRight(s, name) for _, n in ipairs(I.answerOf(s).names) do if n == name then return true end end; return false end
 function I.guess(s, name)
   if s.done then return nil, 'This one is finished' end
@@ -175,10 +196,8 @@ end
 function G:openDaily()
   local day = A.WarlockleRules.today()
   local d = self.db.daily
-  if not (d and d.day == day and d.s) then
-    d = { day = day, s = I.new(I.dailyIndex(day), day * 131 + 7, true) }
-    self.db.daily = d
-  end
+  d = { day = day, s = I.restore(d and d.day == day and d.s, day) }
+  self.db.daily = d
   self.s, self.daily, self.day = d.s, true, day
   self.search = ''
   self:refresh(true)
@@ -189,8 +208,9 @@ function G:openPractice()
   self:refresh(true)
   A.sound('flip')
 end
-function G:Show() self.f:Show(); if not self.s then self:openDaily() else self:refresh(false) end end
+function G:Show() self.f:Show(); if not self.s or A.WarlockleRules.stale(self) then self:openDaily() else self:refresh(false) end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:OnUpdate() A.WarlockleRules.follow(self) end
 
 function G:guess(name)
   local s = self.s
@@ -204,20 +224,21 @@ end
 function G:record()
   local db, s = self.db, self.s
   if db.lastDay == self.day then return end
+  local kept = db.lastDay == self.day - 1     -- a skipped day ends the streak
   db.lastDay = self.day
   db.played = (db.played or 0) + 1
-  if s.won then db.won = (db.won or 0) + 1; db.streak = (db.streak or 0) + 1; db.bestStreak = max(db.bestStreak or 0, db.streak)
+  if s.won then db.won = (db.won or 0) + 1; db.streak = kept and (db.streak or 0) + 1 or 1; db.bestStreak = max(db.bestStreak or 0, db.streak)
   else db.streak = 0 end
 end
 
 function G:refresh(animate)
   local s = self.s
-  local a = I.answerOf(s)
+  local a = I.answerOf(s)     -- can be nil when the icon is finished
   self.title:SetText(self.daily and ('Iconle #' .. A.WarlockleRules.number(self.day)) or 'Iconle - practice')
   self.dailyBtn:SetStyle(self.daily and 'gold' or 'normal')
   self.practiceBtn:SetStyle(self.daily and 'normal' or 'gold')
   -- the icon: zoom out smoothly to the new view
-  self.big:SetTexture(K.spellTexture(a.icon))
+  self.big:SetTexture(K.spellTexture(a and a.icon))
   self.big:SetDesaturated(not s.done and #s.guesses < I.GREY)
   local l, r, t, b, z = I.view(s)
   local from = self.view
@@ -229,7 +250,7 @@ function G:refresh(animate)
   for i, row in ipairs(self.rows) do
     local g = s.guesses[i]
     if g then
-      local right = I.isRight(s, g)
+      local right = s.won and i == #s.guesses
       row.name:SetText(g)
       row.icon:SetTexture(K.spellTexture(self:iconOfName(g))); row.icon:Show()
       row.mark:SetText(right and 'Right!' or 'No'); row.mark:SetTextColor(right and C.good[1] or C.bad[1], right and C.good[2] or C.bad[2], right and C.good[3] or C.bad[3])
@@ -260,18 +281,19 @@ function G:refresh(animate)
   self.searchT:SetText(self.search == '' and K.paint(C.faint, 'Type to search the names...') or (self.search .. K.paint(C.gold, '_') .. K.paint(C.faint, '   ' .. n .. ' found' .. (n == 1 and ' - Enter guesses it' or ''))))
   -- messages
   if s.done then
-    self.msg:SetText(s.won and ('Got it in ' .. #s.guesses .. '!') or ('It was ' .. a.names[1]))
-    self.msg2:SetText(a.what .. (a.tree and (' - ' .. A.WarlockleRules.TREE_NAME[a.tree]) or '') .. (#a.names > 1 and ('  (also: ' .. table.concat(a.names, ', ', 2) .. ')') or ''))
+    self.msg:SetText(s.won and ('Got it in ' .. #s.guesses .. '!') or a and ('It was ' .. a.names[1]) or 'Today\'s icon is done')
+    self.msg2:SetText(not a and '' or a.what .. (a.tree and (' - ' .. A.WarlockleRules.TREE_NAME[a.tree]) or '') .. (#a.names > 1 and ('  (also: ' .. table.concat(a.names, ', ', 2) .. ')') or ''))
   else
     self.msg:SetText((I.MAX - #s.guesses) .. ' guesses left')
     if #s.guesses >= I.HINT_AFTER then self.msg2:SetText('Hint: a ' .. (a.what:lower():gsub(' / ', ' and ')) .. (a.tree and (' of ' .. A.WarlockleRules.TREE_NAME[a.tree]) or ''))
     else self.msg2:SetText('') end
   end
   local db = self.db
-  self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', solved ' .. (db.won or 0) .. ', streak ' .. (db.streak or 0) .. ', best ' .. (db.bestStreak or 0)) or 'Practice icons do not count for the streak')
+  self.stats:SetText(self.daily and ('Daily: played ' .. (db.played or 0) .. ', solved ' .. (db.won or 0) .. ', streak ' .. A.WarlockleRules.streak(db.streak, db.lastDay) .. ', best ' .. (db.bestStreak or 0)) or 'Practice icons do not count for the streak')
 end
 function G:iconOfName(name)
-  for _, a in ipairs(I.answers()) do for _, n in ipairs(a.names) do if n == name then return a.icon end end end
+  local a = I.named(name)
+  return a and a.icon
 end
 
 -- typing searches the list; Enter guesses when one name is left, Backspace and Escape edit the search

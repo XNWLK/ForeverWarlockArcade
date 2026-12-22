@@ -26,12 +26,38 @@
     return { runs, plain: runs.map(r => r.text).join('') };
   }
 
+  // One frame, texture or text. Where it sits (rect) and how it is drawn (vis, ealpha, clipr, estrata, z) is worked out
+  // when read, once per layout pass, so what is hidden costs nothing until something asks for it.
+  class Node {
+    constructor(host, id, kind, parent, layer, sub) {
+      this.host = host; this.id = id; this.kind = kind; this.parent = parent; this.layer = layer; this.sub = sub;
+      this.kids = []; this.points = []; this.w = -1; this.h = -1; this.shown = true; this.alpha = 1; this.scale = 1; this.strata = 0; this.level = 0;
+      this.mouse = false; this.v = 0; this.tex = ''; this.color = null; this.vcolor = null; this.coords = null; this.rot = 0;
+      this.text = ''; this.font = null; this.tcolor = [1, 1, 1, 1]; this.jh = 'CENTER'; this.jv = 'MIDDLE'; this.wrap = true;
+      this.keys = false; this.keyboard = false; this.propagate = false; this.wheel = false; this.drag = false;
+      this.rectPass = this.lookPass = this.scalePass = -1; this.busy = false;
+      this._rect = null; this._vis = false; this._ealpha = 1; this._clipr = null; this._estrata = 3; this._z = 0; this._scale = 1;
+    }
+    get rect() { return this.host.rectOf(this); }
+    get vis() { return this.host.look(this)._vis; }
+    get ealpha() { return this.host.look(this)._ealpha; }
+    get clipr() { return this.host.look(this)._clipr; }
+    get estrata() { return this.host.look(this)._estrata; }
+    get z() { return this.host.look(this)._z; }
+  }
+  const cut = (a, b) => { if (!a) return b; const l = Math.max(a.l, b.l), bb = Math.max(a.b, b.b); return { l, b: bb, w: Math.max(0, Math.min(a.l + a.w, b.l + b.w) - l), h: Math.max(0, Math.min(a.b + a.h, b.b + b.h) - bb) }; };
+
   class WowHost {
     // opts: fengari, measure(plain, font, wrapWidth) -> {w, h, lines}, render(host) (optional), now() seconds,
-    //       storage {get(key), set(key, value)}, onError(text), onChat(text), sound(id), soundFile(path), meta {}
+    //       storage {get(key), set(key, value) -> false if it failed}, onError(text), onChat(text), sound(id),
+    //       soundFile(path), meta {}, combat (start in combat),
+    //       onSave(state): '' = saving works, 'other' = another tab has saved, 'failed' = the storage takes nothing,
+    //       'unreadable' = the save could not be read (kept as this.backupKey), 'locked' = and could not be kept either
     constructor(opts) {
       this.o = opts; this.f = opts.fengari;
-      this.nodes = new Map(); this.dirty = true; this.layoutPass = 0;
+      this.nodes = new Map(); this.tops = new Set(); this.visible = []; this.dirty = true; this.layoutPass = 0; this.walkedPass = -1;
+      this.combat = !!opts.combat; this.violations = []; this.away = false;
+      this.saveState = ''; this.storedText = null; this.savedText = null;
       this.screen = { w: 1024, h: 768 }; this.cursor = { x: 0, y: 0 }; this.mods = { shift: false, ctrl: false, alt: false };
       this.hover = 0; this.tip = null; this.errors = []; this.chat = [];
       const { lua, lauxlib, lualib } = this.f;
@@ -115,12 +141,18 @@
       const set = (id, k, v) => { const n = H.nodes.get(id); if (n) { n[k] = v; n.v++; H.dirty = true; } };
       return {
         create(id, kind, parent, layer, sub) {
-          H.nodes.set(id, { id, kind, parent, layer, sub, points: [], w: -1, h: -1, shown: true, alpha: 1, scale: 1, strata: 0, level: 0,
-            mouse: false, v: 0, tex: '', color: null, vcolor: null, coords: null, rot: 0, text: '', font: null, tcolor: [1, 1, 1, 1],
-            jh: 'CENTER', jv: 'MIDDLE', wrap: true, keys: false, keyboard: false, propagate: false, wheel: false, drag: false });
+          const n = new Node(H, id, kind, parent, layer, sub), p = H.nodes.get(parent);
+          H.nodes.set(id, n);
+          if (p) p.kids.push(n); else H.tops.add(n);
           H.dirty = true;
         },
-        parent(id, p) { set(id, 'parent', p); },
+        parent(id, p) {
+          const n = H.nodes.get(id); if (!n) return;
+          const from = H.nodes.get(n.parent), to = H.nodes.get(p);
+          if (from) from.kids = from.kids.filter(q => q !== n); else H.tops.delete(n);
+          if (to) to.kids.push(n); else H.tops.add(n);
+          set(id, 'parent', p);
+        },
         point(id, p, rel, rp, x, y) {
           const n = H.nodes.get(id); if (!n) return;
           n.points = n.points.filter(q => q.p !== p); n.points.push({ p, rel, rp, x, y }); n.v++; H.dirty = true;
@@ -159,7 +191,7 @@
         shadow(id, x, y, r, g, b, a) { set(id, 'shadow', [x, y, r, g, b, a]); },
         rect(id) {
           const n = H.nodes.get(id); if (!n) return [null];
-          H.layout();
+          H.fresh();
           const r = n.rect; if (!r) return [null];
           const s = H.effScale(n);
           return [r.l / s, r.b / s, r.w / s, r.h / s];
@@ -170,7 +202,7 @@
           return [m.w, m.h];
         },
         over(id) {
-          const n = H.nodes.get(id); H.layout(); if (!n || !n.rect) return false;
+          const n = H.nodes.get(id); H.fresh(); if (!n || !n.rect) return false;
           const r = n.rect, c = H.cursor;
           return c.x >= r.l && c.x <= r.l + r.w && c.y >= r.b && c.y <= r.b + r.h;
         },
@@ -181,6 +213,9 @@
           return H.hitTest(n.rect.l + n.rect.w / 2, n.rect.b + n.rect.h / 2);
         },
         mod(k) { return !!H.mods[k]; },
+        combat() { return H.combat; },
+        violation(t) { H.violations.push(t); },
+        unhover(id) { if (H.hover === id) { H.hover = 0; H.dirty = true; } },
         now() { return H.o.now(); },
         epoch() { return Date.now() / 1000; },
         tip(owner, anchor, lines) {
@@ -195,8 +230,13 @@
       };
     }
     // ---- layout ----
-    effScale(n) { let s = 1; while (n) { s *= n.scale || 1; n = n.parent ? this.nodes.get(n.parent) : null; } return s; }
-    frameOf(n) { return n.kind === 'tex' || n.kind === 'font' ? this.nodes.get(n.parent) : n; }
+    effScale(n) {
+      if (n.scalePass === this.layoutPass && !this.dirty) return n._scale;
+      const p = n.parent ? this.nodes.get(n.parent) : null;
+      const s = (p ? this.effScale(p) : 1) * (n.scale || 1);
+      if (!this.dirty) { n._scale = s; n.scalePass = this.layoutPass; }
+      return s;
+    }
     measureNode(n, wrapWidth) {
       const k = n.text + '\x00' + (n.font && n.font.path) + (n.font && n.font.size) + '\x00' + wrapWidth + (n.wrap ? 'w' : '') + (n.spacing || 0);
       if (n.mkey === k) return n.mval;
@@ -206,72 +246,86 @@
       if (n.spacing) m.h += (m.lines || 1) * n.spacing;
       n.mkey = k; n.mval = m; return m;
     }
-    layout() {
+    // Something changed since the last pass: everything worked out so far is out of date (each node notices by its pass
+    // numbers). Asking for single rects (GetLeft, IsMouseOver) needs no more than this.
+    fresh() {
       if (!this.dirty && this.laidOut) return;
-      this.layoutPass++;
-      const pass = this.layoutPass;
-      const rootId = 1;
-      for (const n of this.nodes.values()) { n.rect = undefined; n.pass = pass; }
-      const resolving = new Set();
-      const rectOf = (n) => {
-        if (n.rect !== undefined) return n.rect;
-        if (n.kind === 'root') { n.rect = { l: 0, b: 0, w: this.screen.w, h: this.screen.h }; return n.rect; }
-        if (resolving.has(n.id)) { n.rect = null; return null; }
-        resolving.add(n.id);
-        const s = this.effScale(n);
-        let L = null, R = null, CX = null, B = null, T = null, CY = null;
-        n.points.forEach(q => {
-          const t = this.nodes.get(q.rel || n.parent) || this.nodes.get(rootId);
-          const tr = t && rectOf(t); if (!tr) return;
-          const px = tr.l + FX[q.rp] * tr.w + q.x * s, py = tr.b + FY[q.rp] * tr.h + q.y * s;
-          const fx = FX[q.p], fy = FY[q.p];
-          if (fx === 0) L = px; else if (fx === 1) R = px; else CX = px;
-          if (fy === 0) B = py; else if (fy === 1) T = py; else CY = py;
-        });
-        resolving.delete(n.id);
-        if (!n.points.length) { n.rect = null; return null; }
-        let w = n.w >= 0 ? n.w * s : null, h = n.h >= 0 ? n.h * s : null;
-        if (n.kind === 'font' && n.font && (w === null || h === null)) {
-          const ww = L !== null && R !== null ? (R - L) / s : (w !== null ? w / s : 0);
-          const m = this.measureNode(n, ww);
-          if (w === null && !(L !== null && R !== null)) w = m.w * s;
-          if (h === null && !(B !== null && T !== null)) h = m.h * s;
-        }
-        let l, b;
-        if (L !== null && R !== null) { l = L; w = R - L; }
-        else if (L !== null && CX !== null) { l = L; w = 2 * (CX - L); }
-        else if (R !== null && CX !== null) { w = 2 * (R - CX); l = R - w; }
-        else { w = w || 0; l = L !== null ? L : R !== null ? R - w : CX - w / 2; }
-        if (B !== null && T !== null) { b = B; h = T - B; }
-        else if (B !== null && CY !== null) { b = B; h = 2 * (CY - B); }
-        else if (T !== null && CY !== null) { h = 2 * (T - CY); b = T - h; }
-        else { h = h || 0; b = B !== null ? B : T !== null ? T - h : CY - h / 2; }
-        if (!isFinite(l) || !isFinite(b)) { n.rect = null; return null; }
-        n.rect = { l, b, w: Math.max(0, w), h: Math.max(0, h) };
-        return n.rect;
+      this.layoutPass++; this.dirty = false; this.laidOut = true;
+    }
+    // the objects on screen, in the order they were made: only shown branches of the tree are walked
+    layout() {
+      this.fresh();
+      if (this.walkedPass === this.layoutPass) return;
+      const out = [];
+      const walk = n => {
+        if (!n.shown || !n.vis) return;
+        out.push(n);
+        this.rectOf(n);
+        const k = n.kids;
+        for (let i = 0; i < k.length; i++) walk(k[i]);
       };
-      for (const n of this.nodes.values()) rectOf(n);
-      // visibility, alpha and drawing order
-      const cut = (a, b) => { if (!a) return b; const l = Math.max(a.l, b.l), bb = Math.max(a.b, b.b); return { l, b: bb, w: Math.max(0, Math.min(a.l + a.w, b.l + b.w) - l), h: Math.max(0, Math.min(a.b + a.h, b.b + b.h) - bb) }; };
-      const vis = (n) => {
-        if (n.visPass === pass) return n.vis;
-        const p = n.parent ? this.nodes.get(n.parent) : null;
-        const pv = p ? vis(p) : true;
-        n.vis = pv && n.shown && (n.layer !== 5 || (n.kind !== 'tex' && n.kind !== 'font') || this.hover === n.parent); n.ealpha = (p ? p.ealpha : 1) * n.alpha; n.visPass = pass;
-        // SetClipsChildren: everything under a clipping frame is cut to its box (and to any clipping frame above it)
-        n.clipr = p ? (p.clip && p.rect ? cut(p.clipr, p.rect) : p.clipr) : null;   // HIGHLIGHT layer: only while the mouse is over its frame, like the game
-        // strata: the frame's own or its parent's
-        const f = this.frameOf(n);
-        n.estrata = n.kind === 'tex' || n.kind === 'font' ? (f ? f.estrata : 3) : (n.strata || (p ? p.estrata : 3) || 3);
-        return n.vis;
-      };
-      for (const n of this.nodes.values()) vis(n);
-      for (const n of this.nodes.values()) {
-        const f = this.frameOf(n);
-        const level = f ? f.level : 0;
-        n.z = n.estrata * 1000000 + level * 200 + (n.kind === 'tex' || n.kind === 'font' ? n.layer * 20 + (n.sub + 8) : 199);
+      this.tops.forEach(walk);
+      out.sort((p, q) => p.id - q.id);
+      this.visible = out; this.walkedPass = this.layoutPass;
+    }
+    // where one object sits; what it is anchored to is worked out first, hidden or not
+    rectOf(n) {
+      if (n.rectPass === this.layoutPass) return n._rect;
+      if (n.busy) return null;   // anchored to itself in a circle
+      n._rect = this.workOutRect(n); n.rectPass = this.layoutPass;
+      return n._rect;
+    }
+    workOutRect(n) {
+      if (n.kind === 'root') return { l: 0, b: 0, w: this.screen.w, h: this.screen.h };
+      if (!n.points.length) return null;
+      n.busy = true;
+      const s = this.effScale(n);
+      let L = null, R = null, CX = null, B = null, T = null, CY = null;
+      for (const q of n.points) {
+        const t = this.nodes.get(q.rel || n.parent) || this.nodes.get(1);
+        const tr = t && this.rectOf(t); if (!tr) continue;
+        const px = tr.l + FX[q.rp] * tr.w + q.x * s, py = tr.b + FY[q.rp] * tr.h + q.y * s;
+        const fx = FX[q.p], fy = FY[q.p];
+        if (fx === 0) L = px; else if (fx === 1) R = px; else CX = px;
+        if (fy === 0) B = py; else if (fy === 1) T = py; else CY = py;
       }
-      this.dirty = false; this.laidOut = true;
+      n.busy = false;
+      let w = n.w >= 0 ? n.w * s : null, h = n.h >= 0 ? n.h * s : null;
+      if (n.kind === 'font' && n.font && (w === null || h === null)) {
+        const ww = L !== null && R !== null ? (R - L) / s : (w !== null ? w / s : 0);
+        const m = this.measureNode(n, ww);
+        if (w === null && !(L !== null && R !== null)) w = m.w * s;
+        if (h === null && !(B !== null && T !== null)) h = m.h * s;
+      }
+      let l, b;
+      if (L !== null && R !== null) { l = L; w = R - L; }
+      else if (L !== null && CX !== null) { l = L; w = 2 * (CX - L); }
+      else if (R !== null && CX !== null) { w = 2 * (R - CX); l = R - w; }
+      else { w = w || 0; l = L !== null ? L : R !== null ? R - w : CX - w / 2; }
+      if (B !== null && T !== null) { b = B; h = T - B; }
+      else if (B !== null && CY !== null) { b = B; h = 2 * (CY - B); }
+      else if (T !== null && CY !== null) { h = 2 * (T - CY); b = T - h; }
+      else { h = h || 0; b = B !== null ? B : T !== null ? T - h : CY - h / 2; }
+      if (!isFinite(l) || !isFinite(b)) return null;
+      return { l, b, w: Math.max(0, w), h: Math.max(0, h) };
+    }
+    // visibility, alpha, clipping and drawing order of one object (its parents' come first)
+    look(n) {
+      if (n.lookPass === this.layoutPass) return n;
+      n.lookPass = this.layoutPass;
+      const p = n.parent ? this.nodes.get(n.parent) : null;
+      if (p) this.look(p);
+      const region = n.kind === 'tex' || n.kind === 'font';
+      // HIGHLIGHT layer: only while the mouse is over its frame, like the game
+      n._vis = (p ? p._vis : true) && n.shown && (!region || n.layer !== 5 || this.hover === n.parent);
+      n._ealpha = (p ? p._ealpha : 1) * n.alpha;
+      // SetClipsChildren: everything under a clipping frame is cut to its box (and to any clipping frame above it)
+      n._clipr = p ? (p.clip && p.rect ? cut(p._clipr, p.rect) : p._clipr) : null;
+      // strata: the frame's own or its parent's
+      n._estrata = region ? (p ? p._estrata : 3) : (n.strata || (p ? p._estrata : 3) || 3);
+      const f = region ? p : n;
+      n._z = n._estrata * 1000000 + (f ? f.level : 0) * 200 + (region ? n.layer * 20 + (n.sub + 8) : 199);
+      return n;
     }
     // ---- driving the addon ----
     boot(addon, files, savedNames, readFile) {
@@ -279,28 +333,59 @@
       if (!this.run(readFile('web/wow.lua'), '@web/wow.lua')) return false;
       this.run('__ADDON_NS = {}', '=ns');
       const saved = this.o.storage && this.o.storage.get('saved:' + addon);
-      if (saved) this.call('__webLoadSaved', saved);
+      this.storedText = saved || null;
+      if (saved && this.call('__webLoadSaved', saved) !== true) this.keepUnreadable(saved);
       files.forEach(f => this.runAddonFile(readFile(addon + '/' + f.replace(/\\/g, '/')), f, addon));
       this.event('ADDON_LOADED', addon);
       this.event('PLAYER_LOGIN');
       this.event('PLAYER_ENTERING_WORLD', true, false);
+      this.savedText = this.savedNames.length ? this.call('__webSave', this.savedNames.join(',')) : null;
       return this.errors.length === 0;
     }
+    setSaveState(state) { if (state !== this.saveState) { this.saveState = state; if (this.o.onSave) this.o.onSave(state); } }
+    putStored(key, text) { try { return this.o.storage.set(key, text) !== false; } catch (e) { return false; } }
+    // a save that cannot be read must not be lost to the empty one that follows it
+    keepUnreadable(text) {
+      const base = 'saved:' + this.addon + ':unreadable', had = this.o.storage.get(base);
+      this.backupKey = had && had !== text ? base + ':' + Date.now() : base;
+      this.setSaveState(had === text || this.putStored(this.backupKey, text) ? 'unreadable' : 'locked');
+    }
+    // Another tab has saved since this one loaded or saved: its progress is newer, this tab must not write over it.
+    // (null: the visitor cleared the page's data, nothing there to protect.)
+    checkStored() {
+      if (!this.o.storage || !this.addon || this.saveState === 'other' || this.saveState === 'locked') return;
+      const now = this.o.storage.get('saved:' + this.addon);
+      if (now && now !== this.storedText) this.setSaveState('other');
+    }
     save() {
-      if (!this.savedNames.length || !this.o.storage) return;
+      if (!this.savedNames || !this.savedNames.length || !this.o.storage) return;
+      this.checkStored();
+      if (this.saveState === 'other' || this.saveState === 'locked') return;
       const s = this.call('__webSave', this.savedNames.join(','));
-      if (typeof s === 'string') this.o.storage.set('saved:' + this.addon, s);
+      if (typeof s !== 'string' || s === this.savedText) return;
+      if (!this.putStored('saved:' + this.addon, s)) { this.setSaveState('failed'); return; }
+      this.storedText = this.savedText = s;
+      if (this.saveState === 'failed') this.setSaveState('');
     }
     event(name, ...args) { this.call('__webEvent', name, ...args); }
     tick(elapsed) { this.call('__webTick', elapsed); }
     script(id, name, a, b) { return this.call('__webScript', id, name, a, b); }
     resize(w, h) { this.screen = { w, h }; this.dirty = true; if (this.addon) { this.event('DISPLAY_SIZE_CHANGED'); this.event('UI_SCALE_CHANGED'); } }
+    // the page is hidden or lost focus (true), or is back: the arcade pauses the open game
+    setAway(v) { if (v !== this.away) { this.away = v; this.event(v ? 'ARCADE_PAGE_AWAY' : 'ARCADE_PAGE_BACK'); } }
+    // combat, in the order of the game: the event comes just before the lockdown, and just after it ends
+    setCombat(v) {
+      if (v === this.combat) return;
+      if (v) this.event('PLAYER_REGEN_DISABLED');
+      this.combat = v;
+      if (!v) this.event('PLAYER_REGEN_ENABLED');
+    }
     // the frames that take the mouse at a point, topmost first
     hitTest(x, y) {
       this.layout();
       let best = null;
-      for (const n of this.nodes.values()) {
-        if (!n.mouse || !n.vis || !n.rect || n.kind === 'root') continue;
+      for (const n of this.visible) {
+        if (!n.mouse || !n.rect || n.kind === 'root') continue;
         const r = n.rect;
         const c = n.clipr;
         if (c && !(x >= c.l && x <= c.l + c.w && y >= c.b && y <= c.b + c.h)) continue;
@@ -310,7 +395,7 @@
     }
     keyTargets() {
       this.layout();
-      return [...this.nodes.values()].filter(n => n.keyboard && n.keys && n.vis).sort((a, b) => b.z - a.z || b.id - a.id);
+      return this.visible.filter(n => n.keyboard && n.keys).sort((a, b) => b.z - a.z || b.id - a.id);
     }
     // a key from the page, in the game's names (A, 1, SPACE, ESCAPE, LEFT ...)
     key(name, down) {

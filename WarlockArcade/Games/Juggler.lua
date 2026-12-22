@@ -269,7 +269,8 @@ function G:Show()
   self:draw()
 end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
-function G:OnPause() if self.s and not self.s.over then self.paused = true end end
+function G:IsLive() return self.s ~= nil and not self.s.over end
+function G:OnPause() end   -- nothing is held: a cast is one press and goes on when play does
 
 function G:showStart()
   local o = self.overlay
@@ -304,7 +305,6 @@ end
 
 function G:start()
   self.s = J.new()
-  self.paused = false
   self.target = 1
   self.overlay:Hide()
   self.pop:clear()
@@ -315,7 +315,7 @@ end
 
 function G:castOn(key, slot)
   local s = self.s
-  if not s or s.over or self.paused then return end
+  if not s or s.over then return end
   if key ~= 'lifeTap' and not slot then self:say('Point at a dummy (or click one) first'); return end
   local ok, why = J.cast(s, key, slot)
   if not ok then self:say(why); return end
@@ -437,7 +437,6 @@ function G:OnUpdate(dt)
   for _, p in ipairs(self.panels) do if p.flashT then p.flashT = p.flashT - dt * 2; if p.flashT <= 0 then p.flashT = nil; p.flash:SetColorTexture(1, 1, 1, 0) end end end
   local s = self.s
   if s and not s.over then
-    if self.paused then self.paused = false end
     J.update(s, dt)
     self:handleEvents()
   end

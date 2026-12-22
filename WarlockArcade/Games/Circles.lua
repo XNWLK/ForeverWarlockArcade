@@ -26,10 +26,7 @@ O.LEAD = 2          -- seconds before the first circle
 O.KEYS = { 'Z', 'X' }
 
 -- the same chart for everyone at a speed, so best scores compare
-local function rng(seed)
-  local s = seed
-  return function() s = (s * 16807) % 2147483647; return s / 2147483647 end
-end
+local function rng(seed) return A.Kit.rng(seed - 1) end
 local function inside(x, y, m) return x >= m and x <= O.W - m and y >= m and y <= O.H - m end
 
 function O.newSong(speedIndex)
@@ -146,7 +143,13 @@ function O.press(s, x, y)
 end
 function O.release(s)
   s.down = max(0, s.down - 1)
-  if s.down == 0 and s.active and not s.done then endSlider(s, s.active, s.t >= s.active.t + s.active.need) end
+  if s.down == 0 and s.active and not s.active.free and not s.done then endSlider(s, s.active, s.t >= s.active.t + s.active.need) end
+end
+-- play is interrupted (a pause): everything counts as let go. That must not cost the player a cast, so the slider being
+-- held goes on by itself to its end, without button or cursor.
+function O.pause(s)
+  s.down, s.out = 0, 0
+  if s.active then s.active.free = true end
 end
 
 function O.update(s, dt, x, y)
@@ -156,7 +159,7 @@ function O.update(s, dt, x, y)
   local o = s.active
   if o then
     if s.t >= o.t + o.need then endSlider(s, o, true)
-    else
+    elseif not o.free then
       local bx, by = O.ball(o, s.t)
       local dx, dy = s.cx - bx, s.cy - by
       local f = O.FOLLOW * s.r
@@ -346,8 +349,9 @@ function G:refreshSide()
 end
 
 function G:Show() self.f:Show(); self:refreshSide() end
-function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:releaseAll(); self:closeKeys() end
-function G:OnPause() self:releaseAll() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:OnPause(); self:closeKeys() end
+function G:IsLive() return self.s ~= nil and not self.s.done end
+function G:OnPause() self.held = {}; if self.s then O.pause(self.s) end end
 
 function G:cursorOnBoard()
   local x, y = GetCursorPosition()
@@ -383,7 +387,6 @@ function G:release(src)
   self.held[src] = nil
   if self.s then O.release(self.s) end
 end
-function G:releaseAll() for src in pairs(self.held) do self:release(src) end end
 
 function G:finish()
   local s = self.s

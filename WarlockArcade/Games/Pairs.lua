@@ -10,10 +10,7 @@ local P = {}
 A.PairsRules = P
 P.SIZES = { { name = 'Small', cols = 4, rows = 4 }, { name = 'Medium', cols = 6, rows = 4 }, { name = 'Large', cols = 6, rows = 6 } }
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 function P.new(size, seed)
   local z = P.SIZES[size]
   local n = floor(z.cols * z.rows / 2)   -- a whole number (5.3 would print 12.0)

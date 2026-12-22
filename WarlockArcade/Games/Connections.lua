@@ -13,6 +13,8 @@ R.MISTAKES = 4
 R.COLORS = { { 0.96, 0.8, 0.3 }, { 0.45, 0.85, 0.42 }, { 0.42, 0.64, 1 }, { 0.74, 0.48, 1 } }   -- by difficulty
 R.LEVEL = { 'Easy', 'Medium', 'Hard', 'Tricky' }
 
+-- the keys in a fixed order: pairs() walks a table differently in the game and in the browser
+local function keysOf(t) local k = {}; for key in pairs(t) do k[#k + 1] = key end; table.sort(k); return k end
 -- every thing that can be on the board, by its name (a spell and a talent of the same name are one thing)
 function R.items()
   if R._items then return R._items end
@@ -23,10 +25,10 @@ function R.items()
     it[field] = key
     if not it.icon then it.icon, it.item = icon, item end
   end
-  for key, s in pairs(A.SPELLS) do add(s.name, 'spell', key, s.id) end
-  for key, t in pairs(A.TALENTS) do add(t.name, 'talent', key, t.spell) end
-  for key, p in pairs(A.PETS) do add(p.name, 'pet', key, p.spell) end
-  for key, c in pairs(A.CONSUMABLES) do add(c.name, 'cons', key, c.spell or c.item, not c.spell) end
+  for _, key in ipairs(keysOf(A.SPELLS)) do local s = A.SPELLS[key]; add(s.name, 'spell', key, s.id) end
+  for _, key in ipairs(keysOf(A.TALENTS)) do local t = A.TALENTS[key]; add(t.name, 'talent', key, t.spell) end
+  for _, key in ipairs(keysOf(A.PETS)) do local p = A.PETS[key]; add(p.name, 'pet', key, p.spell) end
+  for _, key in ipairs(keysOf(A.CONSUMABLES)) do local c = A.CONSUMABLES[key]; add(c.name, 'cons', key, c.spell or c.item, not c.spell) end
   table.sort(list, function(a, b) return a.name < b.name end)
   R._items, R._byName = list, byName
   return list
@@ -61,10 +63,7 @@ R.CATS = {
   { 'baneName', '"Bane" in the name', 4, function(it) return it.name:find('Bane') ~= nil end },
 }
 
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return n and (s % n) + 1 or s / 2147483647 end
-end
+local rng = A.Kit.rng
 
 -- a puzzle from a seed: four groups (one of each difficulty when it can), four things each that fit no other group
 function R.newPuzzle(seed)
@@ -97,7 +96,7 @@ function R.newPuzzle(seed)
         groups[i] = { cat = c[1], label = c[2], diff = c[3], items = { cand[1], cand[2], cand[3], cand[4] } }
       end
       if ok then
-        table.sort(groups, function(a, b) return a.diff < b.diff end)
+        table.sort(groups, function(a, b) if a.diff ~= b.diff then return a.diff < b.diff end; return a.cat < b.cat end)
         local board = {}
         for _, g in ipairs(groups) do for _, n in ipairs(g.items) do board[#board + 1] = n end end
         for j = #board, 2, -1 do local k = rand(j); board[j], board[k] = board[k], board[j] end
@@ -107,6 +106,15 @@ function R.newPuzzle(seed)
   end
 end
 function R.dailySeed(day) return day * 7919 + 1301 end
+-- the same four groups (the board's order does not count, it can be shuffled)
+function R.same(a, b)
+  for i = 1, 4 do
+    local g, o = a.groups[i], b.groups[i]
+    if not g or g.cat ~= o.cat then return false end
+    for j = 1, 4 do if g.items[j] ~= o.items[j] then return false end end
+  end
+  return true
+end
 function R.groupOf(s, name) for i, g in ipairs(s.groups) do for _, n in ipairs(g.items) do if n == name then return i end end end end
 function R.isSolved(s, gi) for _, x in ipairs(s.solved) do if x == gi then return true end end; return false end
 
@@ -221,8 +229,10 @@ function G:picked_(name) for _, n in ipairs(self.picked) do if n == name then re
 function G:openDaily()
   local day = A.WarlockleRules.today()
   local d = self.db.daily
-  if not (d and d.day == day and d.s) then
-    d = { day = day, s = R.newPuzzle(R.dailySeed(day)) }
+  -- a finished day stays as it was; a started one only while it is still today's puzzle (an update can change it)
+  local fresh = R.newPuzzle(R.dailySeed(day))
+  if not (d and d.day == day and d.s and (d.s.done or R.same(d.s, fresh))) then
+    d = { day = day, s = fresh }
     self.db.daily = d
   end
   self.s, self.daily, self.day = d.s, true, day
@@ -237,9 +247,10 @@ function G:openPractice()
 end
 function G:Show()
   self.f:Show()
-  if not self.s then self:openDaily() else self:layout(false) end
+  if not self.s or A.WarlockleRules.stale(self) then self:openDaily() else self:layout(false) end
 end
 function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:OnUpdate() A.WarlockleRules.follow(self) end
 
 function G:toggle(name)
   local s = self.s
@@ -287,11 +298,12 @@ end
 function G:record()
   local db, s = self.db, self.s
   if db.lastDay == self.day then return end
+  local kept = db.lastDay == self.day - 1     -- a skipped day ends the streak
   db.lastDay = self.day
   db.played = (db.played or 0) + 1
   if s.won then
     db.won = (db.won or 0) + 1
-    db.streak = (db.streak or 0) + 1
+    db.streak = kept and (db.streak or 0) + 1 or 1
     db.bestStreak = max(db.bestStreak or 0, db.streak)
   else db.streak = 0 end
 end
@@ -337,7 +349,7 @@ function G:layout(animate)
       t:ClearAllPoints(); t:SetPoint('TOPLEFT', t.baseX, t.baseY)
       t.itemName = name
       local it = R._byName[name]
-      t.icon:SetTexture(it.item and K.itemTexture(it.icon) or K.spellTexture(it.icon))
+      t.icon:SetTexture(not it and K.QUESTION or it.item and K.itemTexture(it.icon) or K.spellTexture(it.icon))
       t.name:SetText(name)
       self:paintTile(t)
       t:Show()
@@ -372,7 +384,7 @@ function G:refresh()
   end
   local db = self.db
   if self.daily then
-    self.stats:SetText('Daily: played ' .. (db.played or 0) .. ', solved ' .. (db.won or 0) .. ', streak ' .. (db.streak or 0) .. ', best streak ' .. (db.bestStreak or 0)
+    self.stats:SetText('Daily: played ' .. (db.played or 0) .. ', solved ' .. (db.won or 0) .. ', streak ' .. A.WarlockleRules.streak(db.streak, db.lastDay) .. ', best streak ' .. (db.bestStreak or 0)
       .. (s.done and '  -  a new puzzle tomorrow, or try Practice' or ''))
   else self.stats:SetText(s.done and 'Click Practice for another one' or 'Practice puzzles do not count for the daily streak') end
 end

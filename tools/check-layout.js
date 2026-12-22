@@ -19,8 +19,36 @@ function mixed(n) {
   if (ys.has(0.5) && ys.size > 1) return 'y';
   return null;
 }
+// text over text on the same button or tile (a long name pushing the lines below it into each other)
+function textBox(n) {
+  const s = host.effScale(n), fixedW = n.w > 0 || (n.points.some(p => /LEFT/.test(p.p)) && n.points.some(p => /RIGHT/.test(p.p)));
+  const m = host.measureNode(n, n.wrap && fixedW ? n.rect.w / s : 0), w = m.w * s, h = m.h * s, r = n.rect;
+  const l = n.jh === 'LEFT' ? r.l : n.jh === 'RIGHT' ? r.l + r.w - w : r.l + (r.w - w) / 2;
+  const b = n.jv === 'TOP' ? r.b + r.h - h : n.jv === 'BOTTOM' ? r.b : r.b + (r.h - h) / 2;
+  return { l, b, w, h };
+}
+function overlaps(screen) {
+  const by = new Map();
+  for (const n of host.nodes.values()) {
+    if (n.kind !== 'font' || !n.text || !n.vis || !n.rect || n.ealpha < 0.05 || host.node(n.parent).kind !== 'button') continue;
+    if (!by.has(n.parent)) by.set(n.parent, []);
+    by.get(n.parent).push(n);
+  }
+  for (const list of by.values()) list.forEach((a, i) => list.slice(i + 1).forEach(b => {
+    const c = clipped(textBox(a), textBox(b));
+    if (c.w > 1 && c.h > 1) report(screen, 'text over text: "' + a.parsed.plain.slice(0, 30) + '" and "' + b.parsed.plain.slice(0, 30) + '"');
+  }));
+}
+// the page's fonts are not the ones measured here: the same screen again with every letter a fifth wider
+function checkWide(screen) {
+  const real = host.o.measure, again = () => { for (const n of host.nodes.values()) n.mkey = null; host.touch(); host.layout(); };
+  host.o.measure = (t, f, w) => { const m = real(t, f, w / 1.2); return Object.assign({}, m, { w: m.w * 1.2 }); };
+  again(); check(screen + ', wide font');
+  host.o.measure = real; again();
+}
 function check(screen) {
   host.layout();
+  overlaps(screen);
   const win = [...host.nodes.values()].find(n => n.kind === 'frame' && n.id === host.call('ARCADE_WIN'));
   for (const n of host.nodes.values()) {
     if (!n.vis || !n.rect || n.ealpha < 0.05) continue;
@@ -61,7 +89,9 @@ function check(screen) {
   }
 }
 host.run('function ARCADE_WIN() return WarlockArcadeFrame.__id end');
-check('picker');
+host.advance(1);   // the tiles fade in
+check('picker'); checkWide('picker');
+host.run('__ADDON_NS.turnPage(1)'); host.advance(1); check('picker, second page'); checkWide('picker, second page'); host.run('__ADDON_NS.turnPage(-1)');
 host.run('__ADDON_NS.open("shard")');
 host.run('math.randomseed(7); __ADDON_NS.games.shard.obj:newRun()');
 host.advance(0.5); check('blind select');
@@ -85,6 +115,9 @@ host.run('local g = __ADDON_NS.games.shard.obj; g:confirmNewRun()'); host.advanc
 host.run('__ADDON_NS.games.shard.obj.confirmPanel:Hide(); __ADDON_NS.open("juggler")'); host.advance(0.3); check('juggler start');
 host.run('local g = __ADDON_NS.games.juggler.obj; g:start(); g:castOn("baneOfAgony", 1)'); host.advance(40); check('juggler round');
 host.run('__ADDON_NS.toggleHelp()'); host.advance(0.2); check('juggler help'); host.run('__ADDON_NS.toggleHelp()');
+// a running round waits under "Paused" after the help, then counts in
+host.run('function ARCADE_PAUSED() return __ADDON_NS.games.juggler.obj.IsLive ~= nil end');
+if (host.call('ARCADE_PAUSED')) { host.advance(0.3); check('paused'); host.key('SPACE', true); host.key('SPACE', false); host.advance(0.2); check('counting in'); host.advance(1.6); }
 host.advance(55); check('juggler results');
 host.run('__ADDON_NS.open("higher")'); host.advance(0.3); check('higher start');
 for (let i = 0; i < 12; i++) {

@@ -11,6 +11,7 @@ local RES = A.RESULTS
 local Q = {}
 A.GuessDpsRules = Q
 Q.ROUND = 5
+local STATS = { 'sp', 'hitPct', 'critPct', 'hastePct' }     -- in this order, always
 local STAT = { sp = '1 spell power', hitPct = '1% hit', critPct = '1% crit', hastePct = '1% haste' }
 local function buildName(key) return RES.builds[key] and RES.builds[key].name or key end
 local function buildIcon(key) local b = RES.builds[key]; return b and A.SPELLS[b.icon] and A.SPELLS[b.icon].id end
@@ -36,25 +37,31 @@ function Q.pool()
       if r.casts and r.casts >= 1 and s then table.insert(kinds.casts.list, { title = r.name, sub = 'in ' .. buildName(r.build) .. ' - how many casts?', icon = icon, value = r.casts }) end
     end
   end
-  for bk, w in pairs(RES.weights) do
-    for stat, label in pairs(STAT) do
+  -- in a fixed order: pairs() walks a table differently in the game and in the browser, and the daily picks by number
+  local builds = {}
+  for bk in pairs(RES.weights) do builds[#builds + 1] = bk end
+  table.sort(builds)
+  for _, bk in ipairs(builds) do
+    local w = RES.weights[bk]
+    for _, stat in ipairs(STATS) do
+      local label = STAT[stat]
       if w[stat] then table.insert(kinds.weight.list, { title = buildName(bk), sub = 'how much DPS is ' .. label .. ' worth?', icon = buildIcon(bk), value = w[stat] }) end
     end
   end
   local order = {}
   for _, key in ipairs({ 'dps', 'dmg', 'casts', 'weight' }) do
     local k = kinds[key]
+    k.key, k.lo, k.hi = key, 0, 1
     if #k.list > 0 then
       local lo, hi = math.huge, -math.huge
       for _, x in ipairs(k.list) do lo = min(lo, x.value); hi = max(hi, x.value) end
       -- the slider goes a bit past the lowest and highest answer
       local pad = (hi - lo) * 0.15 + (hi == lo and 1 or 0)
       k.lo, k.hi = max(0, lo - pad), hi + pad
-      k.key = key
       order[#order + 1] = k
     end
   end
-  Q._pool = order
+  Q._pool, Q._kinds = order, kinds
   return order
 end
 -- points for a guess: 100 when spot on, 0 a quarter of the slider away
@@ -62,10 +69,7 @@ function Q.points(kind, guess, value)
   local span = kind.hi - kind.lo
   return floor(100 * max(0, 1 - 4 * abs(guess - value) / span) + 0.5)
 end
-local function rng(seed)
-  local s = seed % 2147483646 + 1
-  return function(n) s = (s * 16807) % 2147483647; return (s % n) + 1 end
-end
+local rng = A.Kit.rng
 -- a round: five questions, a different kind each time where it can
 function Q.newRound(seed, daily)
   local rand = rng(seed)
@@ -83,7 +87,16 @@ function Q.newRound(seed, daily)
   end
   return { qs = qs, at = 1, guesses = {}, points = {}, total = 0, done = false, daily = daily }
 end
-function Q.kindOf(key) for _, k in ipairs(Q.pool()) do if k.key == key then return k end end end
+function Q.kindOf(key) Q.pool(); return Q._kinds[key] end
+function Q.daily(day) return Q.newRound(day * 613 + 17, true) end
+-- the same five questions with the same answers
+function Q.same(a, b)
+  for i = 1, Q.ROUND do
+    local x, y = a.qs[i], b.qs[i]
+    if not x or x.kind ~= y.kind or x.item.title ~= y.item.title or x.item.sub ~= y.item.sub or abs(x.item.value - y.item.value) > 1e-6 then return false end
+  end
+  return true
+end
 function Q.answer(s, guess)
   if s.done then return nil end
   local q = s.qs[s.at]
@@ -174,7 +187,9 @@ end
 function G:openDaily()
   local day = A.WarlockleRules.today()
   local d = self.db.daily
-  if not (d and d.day == day and d.s) then d = { day = day, s = Q.newRound(day * 613 + 17, true) }; self.db.daily = d end
+  local s = d and d.day == day and d.s
+  -- a day with all five answers in stays as it was; a started one only while it is still today's round (an update can change it)
+  if not (s and (s.done or #s.points >= Q.ROUND or Q.same(s, Q.daily(day)))) then d = { day = day, s = Q.daily(day) }; self.db.daily = d end
   self.s, self.daily, self.day = d.s, true, day
   self:startQuestion()
 end
@@ -183,8 +198,9 @@ function G:openPractice()
   A.sound('flip')
   self:startQuestion()
 end
-function G:Show() self.f:Show(); if not self.s then self:openDaily() else self:refresh() end end
+function G:Show() self.f:Show(); if not self.s or A.WarlockleRules.stale(self) then self:openDaily() else self:refresh() end end
 function G:Hide() self.f:Hide(); GameTooltip:Hide(); self.dragging = false end
+function G:OnPause() self.dragging = false end
 
 function G:startQuestion()
   local s = self.s
@@ -256,14 +272,16 @@ function G:refresh()
   self.qKind:SetText(kind.label)
   self.qTitle:SetText(q.item.title)
   self.qSub:SetText(q.item.sub)
-  local f = (self.guess - kind.lo) / (kind.hi - kind.lo)
+  -- (kept on the slider: a finished day may have been played with another range)
+  local function at(v) return max(0, min(1, (v - kind.lo) / (kind.hi - kind.lo))) end
+  local f = at(self.guess)
   self.fill:SetWidth(max(1, (SW - 2) * f))
   self.knob:ClearAllPoints(); self.knob:SetPoint('CENTER', self.track, 'LEFT', SW * f, 0)
   self.loT:SetText(Q.format(kind, kind.lo)); self.hiT:SetText(Q.format(kind, kind.hi))
   self.guessT:SetText(Q.format(kind, self.guess))
   if self.revealed then
     local v = q.item.value
-    self.answerMark:ClearAllPoints(); self.answerMark:SetPoint('CENTER', self.track, 'LEFT', SW * (v - kind.lo) / (kind.hi - kind.lo), 0)
+    self.answerMark:ClearAllPoints(); self.answerMark:SetPoint('CENTER', self.track, 'LEFT', SW * at(v), 0)
     self.answerMark:Show()
     local p = s.points[s.at]
     self.msg:SetText('The sim says ' .. Q.format(kind, v) .. '  -  ' .. p .. ' points')
@@ -286,6 +304,7 @@ function G:refresh()
 end
 
 function G:OnUpdate()
+  A.WarlockleRules.follow(self)
   if self.dragging and not self.revealed and self.s and not self.s.done then self:setFromCursor() end
 end
 function G:OnKey(key)

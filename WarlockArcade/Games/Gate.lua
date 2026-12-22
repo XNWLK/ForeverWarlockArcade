@@ -246,6 +246,8 @@ function G.create(parent)
   g.pick = 1
   g.speed = 1
   g.tviews, g.eviews, g.bolts = {}, {}, {}
+  g.tpool, g.epool = {}, {}      -- hidden frames to use again (frames are never freed in the game); enemies: one pool a kind
+  for kind in pairs(D.KINDS) do g.epool[kind] = {} end
   g:build()
   g.f:Hide()
   return g
@@ -314,7 +316,7 @@ function G:build()
   self.upBtn:SetPoint('BOTTOMLEFT', 14, 62)
   self.sellBtn = K.button(side, 132, 32, 'Sell', function() self:sell() end, 'red', 12)
   self.sellBtn:SetPoint('BOTTOMRIGHT', -14, 62)
-  self.newBtn = K.button(side, 272, 36, 'New game', function() self:newGame() end, 'normal', 13)
+  self.newBtn = K.button(side, 272, 36, 'New game', function() self:askNew() end, 'normal', 13)
   self.newBtn:SetPoint('BOTTOM', 0, 16)
 end
 
@@ -328,18 +330,31 @@ function G:towerTip(i)
   lines[#lines + 1] = { 'Range ' .. K.dec(T.range, 1) .. ' squares. Levels 2 and 3: x1.5 and x2.1.', C.dim }
   return lines
 end
+-- New game sits right under Upgrade and Sell: while a run is on it asks first
+function G:askNew()
+  local s = self.s
+  if not self.sure and not s.done and (s.wave > 0 or #s.towers > 0) then self:arm(3) else self:newGame() end
+end
+-- the button waits `secs` seconds for the second click (nil: back to normal)
+function G:arm(secs)
+  self.sure = secs
+  self.newBtn:SetLabel(secs and 'Sure?' or 'New game')
+  self.newBtn:SetStyle(secs and 'red' or 'normal')
+end
 function G:newGame()
+  self:arm(nil)
   self.s = D.new()
   self.sel = nil
-  for _, v in pairs(self.tviews) do v:Hide() end
-  for id, v in pairs(self.eviews) do v:Hide(); self.eviews[id] = nil end
-  self.tviews = {}
+  for t in pairs(self.tviews) do self:dropTower(t) end
+  for id in pairs(self.eviews) do self:dropEnemy(id) end
   self.pop:clear()
   self.banner:SetText('Build towers beside the road, then start the wave')
   self:refresh()
 end
 function G:Show() self.f:Show(); if not self.s then self:newGame() else self:refresh() end end
-function G:Hide() self.f:Hide(); GameTooltip:Hide() end
+function G:Hide() self.f:Hide(); GameTooltip:Hide(); self:arm(nil) end
+function G:IsLive() return self.s ~= nil and self.s.running and not self.s.done end   -- between waves nothing moves
+function G:OnPause() end   -- nothing is held
 
 function G:cellUnderCursor()
   local x, y = GetCursorPosition()
@@ -358,6 +373,7 @@ function G:click(button)
     if button == 'RightButton' then self.sel = t; self:sell(); return end
     self.sel = t; A.sound('select'); self:refresh(); return
   end
+  if button == 'RightButton' then return end   -- right-click only ever sells
   local built, why = D.build(s, self.pick, c, r)
   if built then self.sel = built; A.sound('place'); K.fadeIn(self:towerView(built), 0.2)
   else self.banner:SetText(why); A.sound('error') end
@@ -374,8 +390,7 @@ function G:sell()
   local t = self.sel
   if not t then return end
   local back = D.sell(self.s, t)
-  local v = self.tviews[t]
-  if v then v:Hide(); self.tviews[t] = nil end
+  if self.tviews[t] then self:dropTower(t) end
   self.sel = nil
   self.pop:show('+' .. back .. ' gold', 8 + (t.c + 0.5) * D.CELL, BH + 8 - (t.r + 0.5) * D.CELL, C.gold, 14, 0.8)
   A.sound('coin')
@@ -388,6 +403,7 @@ end
 
 function G:towerView(t)
   local v = self.tviews[t]
+  if not v then v = table.remove(self.tpool); self.tviews[t] = v end
   if not v then
     v = CreateFrame('Frame', nil, self.layer)
     v:SetSize(D.CELL - 4, D.CELL - 4)
@@ -407,8 +423,24 @@ function G:towerView(t)
   v:Show()
   return v
 end
+-- back to the pool, with nothing left of the fade in or the Hellfire glow
+function G:dropTower(t)
+  local v = self.tviews[t]
+  K.tweens[v], K.tweens[v.glow] = nil, nil
+  v:SetAlpha(1); v.glow:SetVertexColor(1, 0.5, 0.15, 0)
+  v:Hide()
+  self.tpool[#self.tpool + 1] = v; self.tviews[t] = nil
+end
+function G:dropEnemy(id)
+  local v = self.eviews[id]
+  local p = self.epool[v.kind]
+  v:Hide()
+  p[#p + 1] = v; self.eviews[id] = nil
+end
+-- within a kind only place, health and the DoT glow differ, and those are set every frame
 function G:enemyView(e)
   local v = self.eviews[e.id]
+  if not v then v = table.remove(self.epool[e.kind]); self.eviews[e.id] = v end
   if not v then
     local k = D.KINDS[e.kind]
     v = CreateFrame('Frame', nil, self.layer)
@@ -419,7 +451,7 @@ function G:enemyView(e)
     v.hpBg = K.rect(v, 'OVERLAY', { 0, 0, 0 }, 0.7, 1); v.hpBg:SetSize(k.size * 2, 4); v.hpBg:SetPoint('BOTTOM', v, 'TOP', 0, 3)
     v.hp = K.rect(v, 'OVERLAY', { 0.3, 1, 0.3 }, 1, 2); v.hp:SetHeight(4); v.hp:SetPoint('LEFT', v.hpBg, 'LEFT')
     v.dot = K.shape(v, 'OVERLAY', 'glow', 3); v.dot:SetAllPoints(); v.dot:SetVertexColor(0.5, 1, 0.3, 0)
-    v.w = k.size * 2
+    v.w, v.kind = k.size * 2, e.kind
     self.eviews[e.id] = v
   end
   return v
@@ -472,6 +504,7 @@ function G:OnUpdate(dt)
   self.pop:update(dt)
   local s = self.s
   if not s then return end
+  if self.sure then self.sure = self.sure - dt; if self.sure <= 0 then self:arm(nil) end end
   -- the square under the mouse
   local c, r = self:cellUnderCursor()
   if c and c >= 0 and c < D.COLS and r >= 0 and r < D.ROWS and not s.done and self.board:IsMouseOver() then
@@ -491,7 +524,9 @@ function G:OnUpdate(dt)
       self.pop:show('+' .. e.gold, 8 + x, BH + 8 - y, C.gold, 12, 0.6); changed = true
       if e.enemy.kind == 'champion' then A.sound('crit') end
     elseif e.kind == 'leak' then A.sound('miss'); changed = true
-    elseif e.kind == 'waveDone' then self.banner:SetText('Wave ' .. s.wave .. ' held!  +' .. e.gold .. ' gold'); A.sound('levelup'); changed = true
+    elseif e.kind == 'waveDone' then
+      self.db.best = max(self.db.best or 0, s.wave)   -- kept right away: a run left in the middle (or a reload) counts too
+      self.banner:SetText('Wave ' .. s.wave .. ' held!  +' .. e.gold .. ' gold'); A.sound('levelup'); changed = true
     elseif e.kind == 'wave' then changed = true
     elseif e.kind == 'won' or e.kind == 'lost' then
       self.db.best = max(self.db.best or 0, s.won and D.WAVES or s.wave - 1)
@@ -513,7 +548,7 @@ function G:OnUpdate(dt)
     v.dot:SetVertexColor(0.5, 1, 0.3, dotted and 0.35 or 0)
     v:Show()
   end
-  for id, v in pairs(self.eviews) do if not seen[id] then v:Hide(); self.eviews[id] = nil end end
+  for id in pairs(self.eviews) do if not seen[id] then self:dropEnemy(id) end end
   self.tick = (self.tick or 0) + dt
   if changed or self.tick > 0.3 then self.tick = 0; self:refresh() end
 end
