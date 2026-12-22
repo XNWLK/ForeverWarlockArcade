@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.37
+- Keys in combat: an open arcade window no longer keeps your keys when a fight starts. The round pauses and your keys go to the game.
+- Pause: a running round stops while you read the help ("?"), when a fight starts, and in the browser when you switch to another tab or window. A click or Space goes on after a short 3-2-1.
+- Daily puzzles: the browser and the game now show the same puzzle on the same day (Guess the DPS: with the same version of the numbers). A new day's puzzle opens by itself, and a streak ends when you skip a day.
+- Your best is now saved while the run is still going in Higher or Lower, Shadow Pegs, Ritual of Summoning, Demon Gate, Warlock Ware and Spell Gems.
+- Tap Tap DPS: letting go on time in a chain of casts no longer counts as an interrupted cast.
+- Drain Snake, Shard Stack, Flappy Imp and Fel Runner: a key pressed just as you lose no longer skips the result.
+- Warlock Ware: every round can be won, however fast it gets.
+- Demon Gate: right-click only sells towers and no longer builds one. New game asks first while a run is on.
+- Browser: two open tabs no longer overwrite each other's progress, the page stays fast after many games, and shortcuts like Ctrl+R work.
+- Game list: long names no longer run into the text beside them.
+- The Forever Warlock Sim's newest numbers. Life Tap now costs 672 health for 672 mana. Shadow Demo and the Incinerate builds gain 2 to 4 DPS, and Fire Demo and Wrack DS stay about the same. The build order stays the same (Undead: Shadow Demo 1110.1, Wrack DS 1096.6, Fire Demo 1085.1, Incinerate Pandemic 1063.5, Incinerate DS 1051.5).
+
 ## v0.2.36
 - The Forever Warlock Sim's newest numbers. New Barrow Deeps items in the best-in-slot gear, and Spell Pierce now also helps spells like Immolate and Incinerate land, so every build gains 18 to 27 DPS. The build order stays the same (Undead: Shadow Demo 1106.8, Wrack DS 1095.7, Fire Demo 1085.6, Incinerate Pandemic 1060.8, Incinerate DS 1048.4). Higher or Lower and Guess the DPS use the new numbers.
 - Higher or Lower: Fire Demo no longer casts Death Coil, so its card for it is gone again.
