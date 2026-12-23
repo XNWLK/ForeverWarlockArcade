@@ -2,7 +2,7 @@
 ## Title: Forever Warlock Arcade
 ## Notes: Little Warlock games on the Forever Warlock Sim's numbers. Type /arcade
 ## Author: Xn
-## Version: 0.2.39
+## Version: 0.2.40
 ## X-License: GPL-3.0
 ## X-Website: https://github.com/XNWLK/ForeverWarlockArcade
 ## SavedVariables: WarlockArcadeDB

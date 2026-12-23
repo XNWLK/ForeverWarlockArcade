@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.40
+- Bane of Agony builds up less steeply, as measured in combat logs: its first ticks hit harder (90 instead of 56), its last ones softer (136 instead of 169), the total is the same. DoT Juggler, Type to Cast and Perfect Rotation use the new ticks.
+- Perfect Rotation: "Short and sharp" has a new best order. Best scores of "Short and sharp", "Half a minute" and "The long one" are reset, stars stay.
+- The Forever Warlock Sim's newest numbers. Most builds gain 2 to 5 DPS, and the build order stays the same (Undead: Shadow Demo 1177.7, Wrack DS 1100.1, Fire Demo 1086.9, Incinerate Pandemic 1068.0, Incinerate DS 1056.1). Higher or Lower and Guess the DPS use the new numbers.
+- The addon is now under the GPL-3.0 license, which is in the folder.
+
 ## v0.2.39
 - The Forever Warlock Sim's newest numbers. Shadow Demo now mostly casts Rank 2 Shadow Bolt, which gets full spell power, and gains 62 to 72 DPS (Undead 1110.1 to 1175.9, Orc 1120.1 to 1187.2). Spell power, hit, crit and haste are all worth more to it. The other builds stay the same, and so does the build order. Higher or Lower and Guess the DPS use the new numbers and count both ranks of Shadow Bolt together.
 
