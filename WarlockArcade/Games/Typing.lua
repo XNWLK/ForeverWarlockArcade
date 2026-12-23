@@ -29,7 +29,7 @@ function Y.damage(key, left)
   local ticks = c and c.ticks or (s.duration and s.tickEvery and floor(s.duration / s.tickEvery + 0.5)) or 0
   local landed = max(0, min(ticks, floor((left or Y.FIGHT) / every)))
   local sum = tick * landed
-  if s.ramp then sum = 0; for i = 1, landed do sum = sum + tick * s.ramp[i] end end   -- Bane of Agony builds up
+  if c and c.ramp then sum = 0; for i = 1, landed do sum = sum + tick * c.ramp[i] end end   -- Bane of Agony builds up
   return direct * crit + sum
 end
 function Y.letters(name) return (name:upper():gsub('[^%u]', '')) end

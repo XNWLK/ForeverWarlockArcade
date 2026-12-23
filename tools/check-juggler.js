@@ -73,7 +73,7 @@ function AGONY()
   J.cast(s, 'baneOfAgony', 1)
   local out, sum, want = {}, 0, {}
   for _ = 1, 500 do J.update(s, 0.05); for _, e in ipairs(s.events) do if e.kind == 'tick' then out[#out + 1] = string.format('%.0f', e.amount); sum = sum + e.amount end end; s.events = {} end
-  local c, r = A.CAST.baneOfAgony, A.SPELLS.baneOfAgony.ramp
+  local c, r = A.CAST.baneOfAgony, A.CAST.baneOfAgony.ramp
   for k = 1, c.ticks do want[k] = string.format('%.0f', c.tick * (r and r[k] or 0)) end
   return table.concat(out, ' ') .. ' | ' .. (table.concat(out, ' ') == table.concat(want, ' ') and '' or 'instead of ' .. table.concat(want, ' ') .. ', ') .. (math.abs(sum - c.tick * c.ticks) < 0.01 and math.abs(s.damage - sum) < 0.01 and 'full' or 'NOT the full damage: ' .. sum)
 end

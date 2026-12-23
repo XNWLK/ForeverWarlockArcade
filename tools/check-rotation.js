@@ -61,10 +61,10 @@ function RRULES()
   -- Agony alone: a 12 s fight has its 6 weakest ticks, a 30 s fight all of them; twice in a row: the first one's ticks
   -- after the second are lost
   local c = A.CAST.baneOfAgony
-  local function ticks(n) local d = 0; for k = 1, n do d = d + c.tick * A.SPELLS.baneOfAgony.ramp[k] end; return d end
+  local function ticks(n) local d = 0; for k = 1, n do d = d + c.tick * c.ramp[k] end; return d end
   local function near(x, y) return math.abs(x - y) < 0.01 end
-  if not A.SPELLS.baneOfAgony.ramp then return 'no ramp: BAD' end
-  out[#out + 1] = near(P.cast(P.start(1), 'baneOfAgony').dmg, ticks(6)) and ticks(6) < 6 * c.tick * 0.7 and 'ramp ok' or 'ramp BAD'
+  if not c.ramp then return 'no ramp: BAD' end
+  out[#out + 1] = near(P.cast(P.start(1), 'baneOfAgony').dmg, ticks(6)) and ticks(6) < 6 * c.tick * 0.9 and 'ramp ok' or 'ramp BAD'
   local a = P.cast(P.start(4), 'baneOfAgony')
   out[#out + 1] = near(a.dmg, c.tick * c.ticks) and 'full duration ok' or 'full duration BAD'
   local b = P.cast(P.cast(a, 'lifeTap'), 'baneOfAgony')

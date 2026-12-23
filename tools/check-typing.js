@@ -32,7 +32,7 @@ function TRULES()
   local out = {}
   out[#out + 1] = (Y.damage('corruption', 60) > Y.damage('corruption', 5)) and 'dot ok' or 'dot BAD'
   out[#out + 1] = (math.abs(Y.damage('shadowBolt', 1) - Y.damage('shadowBolt', 60)) < 0.01) and 'direct ok' or 'direct BAD'
-  local c, r = A.CAST.baneOfAgony, A.SPELLS.baneOfAgony.ramp or {}
+  local c, r = A.CAST.baneOfAgony, A.CAST.baneOfAgony.ramp or {}
   local six = 0
   for k = 1, 6 do six = six + c.tick * (r[k] or 99) end
   out[#out + 1] = (math.abs(Y.damage('baneOfAgony', 12.5) - six) < 0.01 and math.abs(Y.damage('baneOfAgony', 60) - c.tick * c.ticks) < 0.01) and 'build-up ok' or 'build-up BAD'

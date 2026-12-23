@@ -106,10 +106,13 @@ const castTable = {};
   const o = { cast: x.cast, cost: Math.round(x.cost) };
   if (x.directDmg) o.direct = Math.round(x.directDmg);
   if (x.tickDmg) { o.tick = Math.round(x.tickDmg * 10) / 10; o.ticks = x.ticks; o.every = s.tickEvery; o.duration = s.duration; }
-  if (s.ramp) {   // each tick's share of `tick`: Bane of Agony starts slow and builds up; over the full duration it is the same damage
+  if (s.ramp) {   // each tick's share of `tick`: Bane of Agony starts slow and builds up; over the full duration it is the same damage.
+    // (since sim v295 the sim's ramp is for the base damage only, the spell power part is the same in every tick: the games
+    // use this one, A.CAST.*.ramp, never A.SPELLS.*.ramp)
     const sum = s.ramp.reduce((a, b) => a + b, 0);
     if (s.ramp.length !== x.ticks || Math.abs(sum - x.ticks) > 1e-9) throw new Error(k + ': its ramp ' + s.ramp + ' does not add up to ' + x.ticks + ' ticks');
-    o.ramp = s.ramp;
+    const sp = s.tickCoef * character.sp;
+    o.ramp = s.ramp.map(r => Math.round((s.tickBase * r + sp) / (s.tickBase + sp) * 1e6) / 1e6);
   }
   if (s.cd) o.cd = s.cd;
   castTable[k] = o;

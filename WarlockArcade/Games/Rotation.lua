@@ -15,7 +15,7 @@ P.SPELLS = { 'shadowBolt', 'corruption', 'baneOfAgony', 'immolate', 'lifeTap' }
 P.DOTS = { corruption = true, baneOfAgony = true, immolate = true }
 P.PUZZLES = {
   { name = 'The opener', len = 12, mana = FULL, note = 'A short fight with full mana. Which spells pay off?', best = 'shadowBolt shadowBolt shadowBolt shadowBolt' },
-  { name = 'Short and sharp', len = 18, mana = FULL, note = 'Long enough for every DoT to tick a few times?', best = 'baneOfAgony corruption immolate shadowBolt shadowBolt shadowBolt shadowBolt' },
+  { name = 'Short and sharp', len = 18, mana = FULL, note = 'Long enough for every DoT to tick a few times?', best = 'corruption baneOfAgony immolate shadowBolt shadowBolt shadowBolt shadowBolt' },
   { name = 'Running dry', len = 24, mana = 900, note = 'Little mana: when does Life Tap pay off?', best = 'baneOfAgony corruption immolate lifeTap immolate shadowBolt lifeTap shadowBolt shadowBolt lifeTap shadowBolt' },
   { name = 'Half a minute', len = 30, mana = FULL, note = 'Full mana, thirty seconds.', best = 'immolate baneOfAgony corruption baneOfAgony shadowBolt shadowBolt immolate shadowBolt shadowBolt shadowBolt shadowBolt shadowBolt' },
   { name = 'On empty', len = 30, mana = 300, note = 'Almost no mana at the start.', best = 'lifeTap baneOfAgony shadowBolt corruption lifeTap shadowBolt immolate lifeTap shadowBolt shadowBolt lifeTap shadowBolt shadowBolt' },
