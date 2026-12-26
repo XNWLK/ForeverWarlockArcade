@@ -3,9 +3,9 @@
 // The best streak must be saved after every right guess (the page can be closed any time), and "new best!" at the end
 // must mean better than before this streak.
 // The card whose number was just shown never comes straight back.
-//   node tools/check-higher.js [games=30]
+//   node tools/check-higher.js [games=30] [first game=0]   (split: "10 0", "10 10" and "10 20" side by side play the same 30 games)
 const { boot } = require('./host.js');
-const GAMES = +process.argv[2] || 30;
+const GAMES = +process.argv[2] || 30, FIRST = +process.argv[3] || 0;
 const host = boot();
 host.run(`
 local A = __ADDON_NS
@@ -38,7 +38,7 @@ host.run('__ADDON_NS.open("higher")');
 const streaks = [], bad = new Set(), lost = [];
 let news = 0;
 for (let g = 0; g < GAMES && !host.errors.length; g++) {
-  host.run('math.randomseed(' + (900 + g) + ')');
+  host.run('math.randomseed(' + (900 + FIRST + g) + ')');
   let started = false;
   const before = +String(host.call('HBEST')).split(' ')[0];
   for (let i = 0; i < 400 && !host.errors.length; i++) {
