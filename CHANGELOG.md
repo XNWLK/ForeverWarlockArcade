@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.41
+- The Forever Warlock Sim's newest numbers. Fire Demo loses 39 to 43 DPS, because the Imp casts Firebolt less often (every 2.43 seconds), and moves from third to last place. The other builds lose up to about 5 DPS (Undead: Shadow Demo 1175.0, Wrack DS 1094.9, Incinerate Pandemic 1067.0, Incinerate DS 1054.2, Fire Demo 1047.6).
+- Your haste now speeds up your demon too, so 1% haste is worth more for Shadow Demo (8.8 DPS instead of 6.9) and Incinerate Pandemic (7.6 instead of 6.8). Higher or Lower and Guess the DPS use the new numbers.
+- The game's current texts for six talents, Life Tap and Curse of the Elements. Improved Drains no longer names Wrack, Fel Domination says 5.5 seconds, and Demonic Brand shows its real damage in the Warlockle hints.
+
 ## v0.2.40
 - Bane of Agony builds up less steeply, as measured in combat logs: its first ticks hit harder (90 instead of 56), its last ones softer (136 instead of 169), the total is the same. DoT Juggler, Type to Cast and Perfect Rotation use the new ticks.
 - Perfect Rotation: "Short and sharp" has a new best order. Best scores of "Short and sharp", "Half a minute" and "The long one" are reset, stars stay.
